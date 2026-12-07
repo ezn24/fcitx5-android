@@ -829,10 +829,13 @@ class InputView(
             resolveFloatingHeight() + dp(KawaiiBarComponent.HEIGHT) + keyboardBottomPaddingPx
         }
 
+        // The move handle sits above the keyboard (see updateHandlePosition): keep room for it at the top, or a keyboard
+        // pushed to the top edge hides its only move handle outside the window and can never be dragged back.
+        val minY = if (isFloating) dp(24) + dp(8) else 0
         val maxX = (containerWidth - keyboardWidth).coerceAtLeast(0)
-        val maxY = (containerHeight - keyboardHeight).coerceAtLeast(0)
+        val maxY = (containerHeight - keyboardHeight).coerceAtLeast(minY)
         val clampedX = keyboardView.translationX.coerceIn(0f, maxX.toFloat())
-        val clampedY = keyboardView.translationY.coerceIn(0f, maxY.toFloat())
+        val clampedY = keyboardView.translationY.coerceIn(minY.toFloat(), maxY.toFloat())
 
         if (clampedX != keyboardView.translationX || clampedY != keyboardView.translationY) {
             keyboardView.translationX = clampedX
