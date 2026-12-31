@@ -2,6 +2,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
 
     <style name="Theme.FcitxAppTheme" parent="Theme.MaterialComponents.Light.NoActionBar.Bridge">
+        <item name="android:alertDialogTheme">@style/Theme.FcitxDialog</item>
+        <item name="alertDialogTheme">@style/Theme.FcitxDialogCompat</item>
         <item name="colorLogFatal">@color/red_A700</item>
         <item name="colorLogError">@color/red_400</item>
         <item name="colorLogWarning">@color/yellow_800</item>

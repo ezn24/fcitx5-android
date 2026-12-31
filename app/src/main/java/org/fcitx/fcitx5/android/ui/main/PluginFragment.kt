@@ -4,7 +4,6 @@
  */
 package org.fcitx.fcitx5.android.ui.main
 
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -13,10 +12,13 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.provider.Settings
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.fcitx.fcitx5.android.R
@@ -24,20 +26,21 @@ import org.fcitx.fcitx5.android.core.data.DataManager
 import org.fcitx.fcitx5.android.core.data.FileSource
 import org.fcitx.fcitx5.android.core.data.PluginLoadFailed
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
-import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
-import org.fcitx.fcitx5.android.utils.addCategory
-import org.fcitx.fcitx5.android.utils.addPreference
+import org.fcitx.fcitx5.android.ui.compose.ComposeSettingsFragment
+import org.fcitx.fcitx5.android.ui.compose.SettingsGroup
+import org.fcitx.fcitx5.android.ui.compose.SettingsPage
+import org.fcitx.fcitx5.android.ui.compose.SettingsRow
 
-class PluginFragment : PaddingPreferenceFragment() {
+class PluginFragment : ComposeSettingsFragment() {
 
     private var firstRun = true
 
-    private lateinit var synced: DataManager.PluginSet
-    private lateinit var detected: DataManager.PluginSet
+    private var synced by mutableStateOf<DataManager.PluginSet?>(null)
+    private var detected by mutableStateOf<DataManager.PluginSet?>(null)
 
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            refreshPreferencesWhenNeeded()
+            refreshWhenNeeded()
         }
     }
 
@@ -58,22 +61,25 @@ class PluginFragment : PaddingPreferenceFragment() {
         }
     }
 
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+    private fun reload() {
         DataManager.whenSynced {
             synced = DataManager.getSyncedPluginSet()
             detected = DataManager.detectPlugins()
-            preferenceScreen = createPreferenceScreen()
         }
     }
 
-    private fun refreshPreferencesWhenNeeded() {
+    private fun refreshWhenNeeded() {
         DataManager.whenSynced {
             val newDetected = DataManager.detectPlugins()
             if (detected != newDetected) {
                 detected = newDetected
-                preferenceScreen = createPreferenceScreen()
             }
         }
+    }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        reload()
     }
 
     override fun onResume() {
@@ -84,16 +90,13 @@ class PluginFragment : PaddingPreferenceFragment() {
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         })
-        /**
-         * [onResume] got called after [onCreatePreferences] when the fragment is created and
-         * shown for the first time
-         */
+        // onResume is called right after creation; the first load is already in flight
         if (firstRun) {
             firstRun = false
             return
         }
         // try refresh plugin list when the user navigate back from other apps
-        refreshPreferencesWhenNeeded()
+        refreshWhenNeeded()
     }
 
     override fun onPause() {
@@ -101,78 +104,69 @@ class PluginFragment : PaddingPreferenceFragment() {
         requireContext().unregisterReceiver(packageChangeReceiver)
     }
 
-    private fun createPreferenceScreen(): PreferenceScreen =
-        preferenceManager.createPreferenceScreen(requireContext()).apply {
-            if (synced != detected) {
-                addPreference(R.string.plugin_needs_reload, icon = R.drawable.ic_baseline_info_24) {
-                    DataManager.addOnNextSyncedCallback {
-                        synced = DataManager.getSyncedPluginSet()
-                        detected = DataManager.detectPlugins()
-                        preferenceScreen = createPreferenceScreen()
+    @Composable
+    override fun Content() {
+        val current = synced
+        SettingsPage {
+            if (current == null) return@SettingsPage
+            val needsReload = current != detected
+            if (needsReload) {
+                SettingsGroup {
+                    action(stringResource(R.string.plugin_needs_reload)) {
+                        DataManager.addOnNextSyncedCallback { reload() }
+                        // DataManager.sync and restart fcitx
+                        FcitxDaemon.restartFcitx()
                     }
-                    // DataManager.sync and and restart fcitx
-                    FcitxDaemon.restartFcitx()
                 }
             }
-            val (loaded, failed) = synced
+            val (loaded, failed) = current
             if (loaded.isEmpty() && failed.isEmpty()) {
-                // use PreferenceCategory to show a divider below the "reload" preference
-                addCategory(R.string.no_plugins) {
-                    isIconSpaceReserved = false
-                    @SuppressLint("PrivateResource")
-                    // we can't hide PreferenceCategory's title,
-                    // but we can make it looks like a normal preference
-                    layoutResource = androidx.preference.R.layout.preference_material
+                SettingsGroup {
+                    row { shape ->
+                        SettingsRow(shape = shape, title = stringResource(R.string.no_plugins))
+                    }
                 }
-                return@apply
+                return@SettingsPage
             }
             if (loaded.isNotEmpty()) {
-                addCategory(R.string.plugins_loaded) {
-                    isIconSpaceReserved = false
+                SettingsGroup(stringResource(R.string.plugins_loaded)) {
                     loaded.forEach {
-                        addPreference(it.name, "${it.versionName}\n${it.description}") {
+                        action(it.name, "${it.versionName}\n${it.description}") {
                             startPluginAboutActivity(it.packageName)
                         }
                     }
                 }
             }
             if (failed.isNotEmpty()) {
-                addCategory(R.string.plugins_failed) {
-                    isIconSpaceReserved = false
+                SettingsGroup(stringResource(R.string.plugins_failed)) {
                     failed.forEach { (packageName, reason) ->
                         val summary = when (reason) {
-                            is PluginLoadFailed.DataDescriptorParseError -> {
-                                getString(R.string.invalid_data_descriptor)
-                            }
-                            is PluginLoadFailed.MissingDataDescriptor -> {
-                                getString(R.string.missing_data_descriptor)
-                            }
-                            PluginLoadFailed.MissingPluginDescriptor -> {
-                                getString(R.string.missing_plugin_descriptor)
-                            }
+                            is PluginLoadFailed.DataDescriptorParseError ->
+                                stringResource(R.string.invalid_data_descriptor)
+                            is PluginLoadFailed.MissingDataDescriptor ->
+                                stringResource(R.string.missing_data_descriptor)
+                            PluginLoadFailed.MissingPluginDescriptor ->
+                                stringResource(R.string.missing_plugin_descriptor)
                             is PluginLoadFailed.PathConflict -> {
                                 val owner = when (reason.existingSrc) {
-                                    FileSource.Main -> getString(R.string.main_program)
+                                    FileSource.Main -> stringResource(R.string.main_program)
                                     is FileSource.Plugin -> reason.existingSrc.descriptor.name
                                 }
-                                getString(R.string.path_conflict, reason.path, owner)
+                                stringResource(R.string.path_conflict, reason.path, owner)
                             }
-                            is PluginLoadFailed.PluginAPIIncompatible -> {
-                                getString(R.string.incompatible_api, reason.api)
-                            }
-                            PluginLoadFailed.PluginDescriptorParseError -> {
-                                getString(R.string.invalid_plugin_descriptor)
-                            }
+                            is PluginLoadFailed.PluginAPIIncompatible ->
+                                stringResource(R.string.incompatible_api, reason.api)
+                            PluginLoadFailed.PluginDescriptorParseError ->
+                                stringResource(R.string.invalid_plugin_descriptor)
                         }
-                        addPreference(packageName, summary) {
-                            startPluginAboutActivity(packageName)
-                        }
+                        action(packageName, summary) { startPluginAboutActivity(packageName) }
                     }
                 }
             }
         }
+    }
 
-    private fun startPluginAboutActivity(pkg: String): Boolean {
+    private fun startPluginAboutActivity(pkg: String) {
         val ctx = requireContext()
         val pm = ctx.packageManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -196,7 +190,6 @@ class PluginFragment : PaddingPreferenceFragment() {
                 data = Uri.fromParts("package", pkg, null)
             })
         }
-        return true
     }
 
 }

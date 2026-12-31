@@ -15,7 +15,10 @@ open class AndroidBaseConventionPlugin : Plugin<Project> {
 
     override fun apply(target: Project) {
         target.extensions.configure<CommonExtension> {
-            compileSdk = Versions.compileSdk
+            // Compose 1.13 requires API 37.1
+            compileSdk {
+                version = release(Versions.compileSdk) { minorApiLevel = 1 }
+            }
             buildToolsVersion = target.buildToolsVersion
             defaultConfig.apply {
                 minSdk = Versions.minSdk

@@ -1,32 +1,30 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2023 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.ui.main.settings.behavior
 
 import android.content.Intent
-import androidx.preference.Preference
-import androidx.preference.PreferenceScreen
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.clipboardsync.ui.ClipboardSyncSettingsActivity
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
+import org.fcitx.fcitx5.android.ui.compose.ManagedComposeFragment
+import org.fcitx.fcitx5.android.ui.compose.SettingsGroup
 
-class ClipboardSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance().clipboard) {
+class ClipboardSettingsFragment : ManagedComposeFragment(AppPrefs.getInstance().clipboard) {
 
-    override fun onPreferenceUiCreated(screen: PreferenceScreen) {
-        val context = requireContext()
-        screen.addPreference(
-            Preference(context).apply {
-                key = "clipboard_sync_settings_entry"
-                title = context.getString(R.string.clipboard_sync_settings)
-                summary = context.getString(R.string.clipboard_sync_settings_summary)
-                isIconSpaceReserved = false
-                setOnPreferenceClickListener {
-                    startActivity(Intent(context, ClipboardSyncSettingsActivity::class.java))
-                    true
-                }
+    @Composable
+    override fun ColumnScopeAfter() {
+        val ctx = requireContext()
+        SettingsGroup {
+            action(
+                title = stringResource(R.string.clipboard_sync_settings),
+                summary = stringResource(R.string.clipboard_sync_settings_summary)
+            ) {
+                startActivity(Intent(ctx, ClipboardSyncSettingsActivity::class.java))
             }
-        )
+        }
     }
 }

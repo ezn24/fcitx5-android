@@ -13,20 +13,24 @@ import android.view.MenuItem
 import android.view.View
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.core.view.MenuProvider
 import androidx.lifecycle.Lifecycle
-import androidx.preference.PreferenceCategory
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
+import org.fcitx.fcitx5.android.ui.compose.ComposeSettingsFragment
+import org.fcitx.fcitx5.android.ui.compose.SettingsGroup
+import org.fcitx.fcitx5.android.ui.compose.SettingsGroupScope
+import org.fcitx.fcitx5.android.ui.compose.SettingsPage
+import org.fcitx.fcitx5.android.ui.compose.SettingsRow
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.ui.main.settings.icon.IconThemeListActivity
 import org.fcitx.fcitx5.android.utils.Const
-import org.fcitx.fcitx5.android.utils.addCategory
-import org.fcitx.fcitx5.android.utils.addPreference
 import org.fcitx.fcitx5.android.utils.item
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
 
-class MainFragment : PaddingPreferenceFragment() {
+class MainFragment : ComposeSettingsFragment() {
 
     override fun onViewCreated(
         view: View, savedInstanceState: Bundle?
@@ -55,74 +59,44 @@ class MainFragment : PaddingPreferenceFragment() {
         override fun onMenuItemSelected(menuItem: MenuItem): Boolean = false
     }
 
-    private fun PreferenceCategory.addDestinationPreference(
+    private fun SettingsGroupScope.destination(
+        @StringRes title: Int,
+        @DrawableRes icon: Int,
+        onClick: () -> Unit
+    ) = row { shape ->
+        SettingsRow(
+            shape = shape,
+            title = stringResource(title),
+            icon = painterResource(icon),
+            onClick = onClick
+        )
+    }
+
+    private fun SettingsGroupScope.destination(
         @StringRes title: Int,
         @DrawableRes icon: Int,
         route: SettingsRoute
-    ) {
-        addPreference(title, icon = icon) {
-            navigateWithAnim(route)
-        }
-    }
+    ) = destination(title, icon) { navigateWithAnim(route) }
 
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
-            addCategory("Fcitx") {
-                addDestinationPreference(
-                    R.string.global_options,
-                    R.drawable.ic_baseline_tune_24,
-                    SettingsRoute.GlobalConfig
-                )
-                addDestinationPreference(
-                    R.string.input_methods,
-                    R.drawable.ic_baseline_language_24,
-                    SettingsRoute.InputMethodList
-                )
-                addDestinationPreference(
-                    R.string.addons,
-                    R.drawable.ic_baseline_extension_24,
-                    SettingsRoute.AddonList
-                )
+    @Composable
+    override fun Content() {
+        SettingsPage {
+            SettingsGroup("Fcitx") {
+                destination(R.string.global_options, R.drawable.ic_baseline_tune_24, SettingsRoute.GlobalConfig)
+                destination(R.string.input_methods, R.drawable.ic_baseline_language_24, SettingsRoute.InputMethodList)
+                destination(R.string.addons, R.drawable.ic_baseline_extension_24, SettingsRoute.AddonList)
             }
-            addCategory("Android") {
-                addDestinationPreference(
-                    R.string.theme,
-                    R.drawable.ic_baseline_palette_24,
-                    SettingsRoute.Theme
-                )
-                addPreference(R.string.icon_theme, icon = R.drawable.ic_icon_theme_24) {
+            SettingsGroup("Android") {
+                destination(R.string.theme, R.drawable.ic_baseline_palette_24, SettingsRoute.Theme)
+                destination(R.string.icon_theme, R.drawable.ic_icon_theme_24) {
                     startActivity(Intent(requireContext(), IconThemeListActivity::class.java))
                 }
-                addDestinationPreference(
-                    R.string.virtual_keyboard,
-                    R.drawable.ic_baseline_keyboard_24,
-                    SettingsRoute.VirtualKeyboard
-                )
-                addDestinationPreference(
-                    R.string.candidates_window,
-                    R.drawable.ic_baseline_list_alt_24,
-                    SettingsRoute.CandidatesWindow
-                )
-                addDestinationPreference(
-                    R.string.clipboard,
-                    R.drawable.ic_clipboard,
-                    SettingsRoute.Clipboard
-                )
-                addDestinationPreference(
-                    R.string.emoji_and_symbols,
-                    R.drawable.ic_baseline_emoji_symbols_24,
-                    SettingsRoute.Symbol
-                )
-                addDestinationPreference(
-                    R.string.plugins,
-                    R.drawable.ic_baseline_android_24,
-                    SettingsRoute.Plugin
-                )
-                addDestinationPreference(
-                    R.string.advanced,
-                    R.drawable.ic_baseline_more_horiz_24,
-                    SettingsRoute.Advanced
-                )
+                destination(R.string.virtual_keyboard, R.drawable.ic_baseline_keyboard_24, SettingsRoute.VirtualKeyboard)
+                destination(R.string.candidates_window, R.drawable.ic_baseline_list_alt_24, SettingsRoute.CandidatesWindow)
+                destination(R.string.clipboard, R.drawable.ic_clipboard, SettingsRoute.Clipboard)
+                destination(R.string.emoji_and_symbols, R.drawable.ic_baseline_emoji_symbols_24, SettingsRoute.Symbol)
+                destination(R.string.plugins, R.drawable.ic_baseline_android_24, SettingsRoute.Plugin)
+                destination(R.string.advanced, R.drawable.ic_baseline_more_horiz_24, SettingsRoute.Advanced)
             }
         }
     }

@@ -1,42 +1,46 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2023 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.ui.common
 
-import android.annotation.SuppressLint
 import android.view.View
-import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.ImageButton
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
 import androidx.annotation.CallSuper
-import androidx.recyclerview.widget.ItemTouchHelper
-import androidx.recyclerview.widget.RecyclerView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.MainViewModel.ButtonMode
-import java.util.Collections
 
+/**
+ * State and editing operations of a dynamic list; [BaseDynamicListUi] draws it with Compose.
+ *
+ * [initCheckBox] and [initSettingsButton] keep their View based signature so existing pages
+ * can configure the per item controls unchanged; the list reads the resulting state from
+ * proxy views and draws its own switch / button.
+ */
 abstract class DynamicListAdapter<T>(
     initialEntries: List<T>,
     val enableAddAndDelete: Boolean = true,
     val enableOrder: Boolean = false,
     val initCheckBox: (CheckBox.(T) -> Unit) = { visibility = View.GONE },
-    var initEditButton: (ImageButton.(T) -> Unit) = { visibility = View.GONE },
     var initSettingsButton: (ImageButton.(T) -> Unit) = { visibility = View.GONE }
-) :
-    RecyclerView.Adapter<DynamicListAdapter<T>.ViewHolder>() {
+) {
 
-    private val _entries = initialEntries.toMutableList()
+    private val _entries = mutableStateListOf<T>().apply { addAll(initialEntries) }
 
     val entries: List<T>
         get() = _entries
 
-    var multiselect = false
+    var multiselect by mutableStateOf(false)
         private set
 
-    private val selected = mutableListOf<T>()
+    internal val selected = mutableStateListOf<T>()
 
     private var listener: OnItemChangedListener<T>? = null
 
@@ -48,7 +52,10 @@ abstract class DynamicListAdapter<T>(
         listener = listener?.let { OnItemChangedListener.merge(it, x) } ?: x
     }
 
-    protected var itemTouchHelper: ItemTouchHelper? = null
+    /** swipe to delete and drag to reorder are active only after [addTouchCallback] */
+    protected var touchEnabled by mutableStateOf(false)
+
+    internal val isTouchEnabled get() = touchEnabled
 
     var removable: (T) -> Boolean = { true }
 
@@ -62,97 +69,11 @@ abstract class DynamicListAdapter<T>(
         mainViewModel = model
     }
 
-    inner class ViewHolder(entryUi: DynamicListEntryUi) : RecyclerView.ViewHolder(entryUi.root) {
-        val multiselectCheckBox = entryUi.multiselectCheckBox
-        val handleImage = entryUi.handleImage
-        val checkBox = entryUi.checkBox
-        val nameText = entryUi.nameText
-        val editButton = entryUi.editButton
-        val settingsButton = entryUi.settingsButton
+    internal fun toggleSelected(item: T) {
+        if (!enableAddAndDelete || !multiselect || !removable(item)) return
+        if (item in selected) selected.remove(item) else selected.add(item)
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder =
-        ViewHolder(DynamicListEntryUi(parent.context))
-
-    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        val item = entries[position]
-        with(holder) {
-            handleImage.setOnLongClickListener {
-                if (enableOrder && !multiselect && removable(item))
-                    itemTouchHelper
-                        ?.startDrag(this)
-                        ?.run { true }
-                        ?: false
-                else false
-            }
-            nameText.text = showEntry(item)
-
-            if (multiselect) {
-                handleImage.visibility = View.GONE
-                multiselectCheckBox.visibility = View.VISIBLE
-                checkBox.visibility = View.GONE
-                settingsButton.visibility = View.GONE
-                editButton.visibility = View.GONE
-            } else {
-                handleImage.visibility = if (enableOrder) View.VISIBLE else View.GONE
-                multiselectCheckBox.visibility = View.GONE
-                checkBox.visibility = View.VISIBLE
-                settingsButton.visibility = View.VISIBLE
-                editButton.visibility = View.VISIBLE
-                initCheckBox(checkBox, item)
-                initSettingsButton(settingsButton, item)
-                initEditButton(editButton, item)
-            }
-
-            multiselectCheckBox.isChecked = item in selected
-
-            if (enableAddAndDelete && removable(item)) {
-                multiselectCheckBox.setOnCheckedChangeListener { _, isChecked ->
-                    select(item, isChecked)
-                }
-                nameText.setOnLongClickListener {
-                    if (enableOrder) {
-                        itemTouchHelper?.startDrag(holder)
-                    }
-                    true
-                }
-                nameText.setOnClickListener {
-                    multiselectCheckBox.toggle()
-                }
-            } else {
-                multiselectCheckBox.isEnabled = false
-                multiselectCheckBox.setOnCheckedChangeListener(null)
-                nameText.setOnClickListener(null)
-            }
-        }
-    }
-
-    override fun onViewRecycled(holder: DynamicListAdapter<T>.ViewHolder) {
-        // reset view state and remove listeners once recycled
-        holder.apply {
-            multiselectCheckBox.setOnCheckedChangeListener(null)
-            multiselectCheckBox.isEnabled = true
-            multiselectCheckBox.isChecked = false
-            checkBox.setOnCheckedChangeListener(null)
-            checkBox.isEnabled = true
-            checkBox.isChecked = false
-            nameText.setOnClickListener(null)
-            settingsButton.setOnClickListener(null)
-            editButton.setOnClickListener(null)
-        }
-    }
-
-    private fun select(item: T, shouldSelect: Boolean) {
-        if (!enableAddAndDelete || !multiselect)
-            return
-        if (shouldSelect) {
-            if (selected.indexOf(item) == -1) selected.add(item)
-        } else {
-            selected.remove(item)
-        }
-    }
-
-    @SuppressLint("NotifyDataSetChanged")
     @CallSuper
     open fun enterMultiSelect(onBackPressedDispatcher: OnBackPressedDispatcher) {
         mainViewModel?.let {
@@ -166,10 +87,8 @@ abstract class DynamicListAdapter<T>(
             onBackPressedDispatcher.addCallback(onBackPressedCallback!!)
             it.toolbarButton.value = ButtonMode.DELETE
             multiselect = true
-            notifyDataSetChanged()
         }
     }
-
 
     internal fun deleteSelected() {
         if (!multiselect || selected.isEmpty())
@@ -179,12 +98,10 @@ abstract class DynamicListAdapter<T>(
         }.sortedByDescending { it.first }
         indexed.forEach { (index, _) ->
             _entries.removeAt(index)
-            notifyItemRemoved(index)
         }
         listener?.onItemRemovedBatch(indexed)
     }
 
-    @SuppressLint("NotifyDataSetChanged")
     @CallSuper
     open fun exitMultiSelect() {
         mainViewModel?.let {
@@ -193,17 +110,13 @@ abstract class DynamicListAdapter<T>(
             onBackPressedCallback?.remove()
             multiselect = false
             selected.clear()
-            notifyDataSetChanged()
             it.toolbarButton.value = if (entries.isNotEmpty()) ButtonMode.EDIT else ButtonMode.NONE
         }
     }
 
-    override fun getItemCount(): Int = entries.size
-
     @CallSuper
     open fun addItem(idx: Int = _entries.size, item: T) {
         _entries.add(idx, item)
-        notifyItemInserted(idx)
         listener?.onItemAdded(idx, item)
         mainViewModel?.toolbarButton?.value = ButtonMode.EDIT
     }
@@ -211,7 +124,6 @@ abstract class DynamicListAdapter<T>(
     @CallSuper
     open fun removeItem(idx: Int): T {
         val item = _entries.removeAt(idx)
-        notifyItemRemoved(idx)
         listener?.onItemRemoved(idx, item)
         if (entries.isEmpty())
             mainViewModel?.toolbarButton?.value = ButtonMode.NONE
@@ -220,8 +132,9 @@ abstract class DynamicListAdapter<T>(
 
     @CallSuper
     open fun swapItem(fromIdx: Int, toIdx: Int) {
-        Collections.swap(_entries, fromIdx, toIdx)
-        notifyItemMoved(fromIdx, toIdx)
+        val from = _entries[fromIdx]
+        _entries[fromIdx] = _entries[toIdx]
+        _entries[toIdx] = from
         listener?.onItemSwapped(fromIdx, toIdx, _entries[toIdx])
     }
 
@@ -229,7 +142,6 @@ abstract class DynamicListAdapter<T>(
     open fun updateItem(idx: Int, item: T) {
         val old = _entries[idx]
         _entries[idx] = item
-        notifyItemChanged(idx)
         listener?.onItemUpdated(idx, old, item)
     }
 

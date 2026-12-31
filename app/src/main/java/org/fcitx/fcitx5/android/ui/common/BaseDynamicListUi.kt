@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2025 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.ui.common
 
@@ -8,51 +8,130 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
 import android.view.View
-import android.view.ViewGroup
 import android.widget.CheckBox
+import android.widget.CompoundButton
 import android.widget.ImageButton
 import androidx.activity.OnBackPressedDispatcher
-import androidx.coordinatorlayout.widget.CoordinatorLayout
-import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.doOnAttach
-import androidx.core.view.isVisible
-import androidx.core.view.updateLayoutParams
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.offset
 import androidx.core.widget.addTextChangedListener
-import androidx.recyclerview.widget.ItemTouchHelper
 import arrow.core.identity
-import com.google.android.material.behavior.HideViewOnScrollBehavior
-import com.google.android.material.floatingactionbutton.FloatingActionButton
-import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.ui.compose.FcitxSettingsTheme
 import org.fcitx.fcitx5.android.utils.onPositiveButtonClick
 import org.fcitx.fcitx5.android.utils.str
 import splitties.dimensions.dp
-import splitties.resources.drawable
-import splitties.resources.styledColor
-import splitties.views.backgroundColor
-import splitties.views.bottomPadding
 import splitties.views.dsl.constraintlayout.bottomOfParent
 import splitties.views.dsl.constraintlayout.constraintLayout
 import splitties.views.dsl.constraintlayout.lParams
 import splitties.views.dsl.constraintlayout.leftOfParent
 import splitties.views.dsl.constraintlayout.rightOfParent
 import splitties.views.dsl.constraintlayout.topOfParent
-import splitties.views.dsl.coordinatorlayout.coordinatorLayout
-import splitties.views.dsl.coordinatorlayout.defaultLParams
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.editText
-import splitties.views.dsl.core.margin
 import splitties.views.dsl.core.matchParent
-import splitties.views.dsl.core.view
 import splitties.views.dsl.core.wrapContent
-import splitties.views.dsl.recyclerview.recyclerView
-import splitties.views.gravityEndBottom
-import splitties.views.imageDrawable
-import splitties.views.recyclerview.verticalLayoutManager
-import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Minimal stand-in for the old FloatingActionButton, so pages keep their `fab.show()` calls. */
+class DynamicListFab {
+    var visible by mutableStateOf(false)
+        private set
+    var onClick: (() -> Unit)? by mutableStateOf(null)
+        private set
+
+    fun show() {
+        visible = true
+    }
+
+    fun hide() {
+        visible = false
+    }
+
+    fun setOnClickListener(listener: ((View?) -> Unit)?) {
+        onClick = listener?.let { l -> { l(null) } }
+    }
+}
+
+/** Stand-in for the old RecyclerView, so pages can still scroll to a position. */
+class DynamicListScroller {
+    internal var request by mutableIntStateOf(-1)
+
+    fun scrollToPosition(position: Int) {
+        request = position
+    }
+}
+
+private class ProxyCheckBox(context: Context) : CheckBox(context) {
+    var changeListener: CompoundButton.OnCheckedChangeListener? = null
+
+    override fun setOnCheckedChangeListener(listener: CompoundButton.OnCheckedChangeListener?) {
+        super.setOnCheckedChangeListener(listener)
+        changeListener = listener
+    }
+}
+
+private class ProxyImageButton(context: Context) : ImageButton(context) {
+    var clickListener: OnClickListener? = null
+
+    override fun setOnClickListener(l: OnClickListener?) {
+        super.setOnClickListener(l)
+        clickListener = l
+    }
+}
 
 abstract class BaseDynamicListUi<T>(
     override val ctx: Context,
@@ -67,17 +146,14 @@ abstract class BaseDynamicListUi<T>(
         enableAddAndDelete = mode !is Mode.Immutable,
         enableOrder,
         initCheckBox,
-        initEditButton = {},
         initSettingsButton
     ) {
 
     protected var shouldShowFab = false
 
-    protected val fab = view(::FloatingActionButton) {
-        imageDrawable = drawable(R.drawable.ic_baseline_plus_24)!!.apply {
-            setTint(styledColor(android.R.attr.colorForegroundInverse))
-        }
-    }
+    protected val fab = DynamicListFab()
+
+    protected val recyclerView = DynamicListScroller()
 
     sealed class Mode<T> {
         /**
@@ -118,20 +194,10 @@ abstract class BaseDynamicListUi<T>(
      */
     private var suspendUndo = false
 
+    private val snackbarHostState = SnackbarHostState()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     init {
-        initEditButton = when (mode) {
-            is Mode.ChooseOne -> { _ -> visibility = View.GONE }
-            is Mode.FreeAdd -> { entry ->
-                visibility = View.VISIBLE
-                setOnClickListener {
-                    showEditDialog(ctx.getString(R.string.edit), entry) {
-                        if (it != entry) updateItem(indexItem(entry), it)
-                    }
-                }
-            }
-            is Mode.Immutable -> { _ -> visibility = View.GONE }
-            is Mode.Custom -> { _ -> visibility = View.GONE }
-        }
         addOnItemChangedListener(object : OnItemChangedListener<T> {
             override fun onItemAdded(idx: Int, item: T) {
                 updateFAB()
@@ -168,15 +234,19 @@ abstract class BaseDynamicListUi<T>(
 
     private fun showSnackbar(text: String, action: () -> Unit) {
         if (suspendUndo) return
-        val snackbar = Snackbar.make(root, text, Snackbar.LENGTH_SHORT)
-        if (enableUndo) {
-            snackbar.setAction(R.string.undo) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = text,
+                actionLabel = if (enableUndo) ctx.getString(R.string.undo) else null,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
                 suspendUndo = true
                 action.invoke()
                 suspendUndo = false
             }
         }
-        snackbar.show()
     }
 
     open fun updateFAB() {
@@ -271,104 +341,238 @@ abstract class BaseDynamicListUi<T>(
         editText.requestFocus()
     }
 
-    protected val recyclerView = recyclerView {
-        adapter = this@BaseDynamicListUi
-        layoutManager = verticalLayoutManager()
-        clipToPadding = false
+    /** enable swipe to delete and long press to reorder */
+    fun addTouchCallback() {
+        touchEnabled = true
     }
 
-    fun addTouchCallback(
-        touchCallback: DynamicListTouchCallback<T> = DynamicListTouchCallback(ctx, this)
+    private val editable get() = mode is Mode.FreeAdd
+
+    @Composable
+    private fun ItemRow(
+        index: Int,
+        item: T,
+        shape: RoundedCornerShape,
+        dragging: Boolean,
+        dragOffset: Float,
+        onDragStart: (Int) -> Unit,
+        onDrag: (Float) -> Unit,
+        onDragEnd: () -> Unit
     ) {
-        itemTouchHelper = ItemTouchHelper(touchCallback).also {
-            it.attachToRecyclerView(recyclerView)
-        }
-    }
-
-    private fun updateViewMargin(insets: WindowInsetsCompat? = null) {
-        val windowInsets = (insets ?: ViewCompat.getRootWindowInsets(root)) ?: return
-        val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
-        fab.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-            bottomMargin = navBars.bottom + ctx.dp(16)
-        }
-        recyclerView.bottomPadding = navBars.bottom
-    }
-
-    override val root = coordinatorLayout {
-        backgroundColor = styledColor(android.R.attr.colorBackground)
-        add(recyclerView, defaultLParams {
-            height = matchParent
-            width = matchParent
-        })
-        add(fab, defaultLParams {
-            gravity = gravityEndBottom
-            margin = dp(16)
-            behavior = object : HideViewOnScrollBehavior<FloatingActionButton>(EDGE_BOTTOM) {
-                /**
-                 * the `translationY` FAB needs to be shown above the snackbar
-                 */
-                var scrollInOffset = 0f
-
-                @SuppressLint("RestrictedApi")
-                override fun layoutDependsOn(
-                    parent: CoordinatorLayout,
-                    child: FloatingActionButton,
-                    dependency: View
-                ): Boolean {
-                    return dependency is Snackbar.SnackbarLayout
-                }
-
-                override fun onDependentViewChanged(
-                    parent: CoordinatorLayout,
-                    child: FloatingActionButton,
-                    dependency: View
-                ): Boolean {
-                    // make sure FAB is above snackbar and doesn't go below bottom inset (eg. navbar)
-                    scrollInOffset = min(0f, dependency.translationY - dependency.height)
-                    // [^1]: snackbar is invisible when it attached to parent
-                    // update FAB position only when snackbar is visible
-                    if (isScrolledIn && dependency.isVisible) {
-                        // cancel pending animation to prevent translationY got overridden
-                        // eg. when a new snackbar cancels previous snackbar, the canceled one would start
-                        // an animation (as onDependentViewRemoved below) to update translationY constantly
-                        child.animate().cancel()
-                        child.translationY = scrollInOffset
-                        return true
-                    }
-                    return false
-                }
-
-                override fun onDependentViewRemoved(
-                    parent: CoordinatorLayout,
-                    child: FloatingActionButton,
-                    dependency: View
+        // proxies let existing `initCheckBox` / `initSettingsButton` lambdas run unchanged
+        val check = ProxyCheckBox(ctx).also { initCheckBox(it, item) }
+        val settings = ProxyImageButton(ctx).also { initSettingsButton(it, item) }
+        val canRemove = enableAddAndDelete && removable(item)
+        val canSwipe = touchEnabled && canRemove && !multiselect
+        val canDrag = touchEnabled && enableOrder && !multiselect && removable(item)
+        var swipeX by remember(index, item) { mutableFloatStateOf(0f) }
+        var widthPx by remember { mutableIntStateOf(1) }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+                .graphicsLayer { translationY = if (dragging) dragOffset else 0f }
+        ) {
+            if (swipeX < 0f) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(MaterialTheme.colorScheme.errorContainer, shape)
                 ) {
-                    // if the user dismiss the snackbar manually while FAB is visible,
-                    // move the FAB back to its normal position
-                    if (isScrolledIn) {
-                        child.animate().translationY(0f)
-                    }
+                    Icon(
+                        painterResource(R.drawable.ic_baseline_delete_24),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 20.dp)
+                    )
                 }
-            }.apply {
-                addOnScrollStateChangedListener { view, _ ->
-                    // overwrite FAB's position when scrolling in while snackbar is visible
-                    if (isScrolledIn && scrollInOffset < 0f) {
-                        // need to post because `HideViewOnScrollBehavior#slideIn` starts animation
-                        // after notifying all onScrollStateChangedListeners
-                        ContextCompat.getMainExecutor(ctx).execute {
-                            view.clearAnimation()
-                            view.animate().translationY(scrollInOffset)
+            }
+            Surface(
+                shape = shape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shadowElevation = if (dragging) 6.dp else 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(swipeX.roundToInt(), 0) }
+                    .then(
+                        if (canSwipe) Modifier.pointerInput(index, item) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (swipeX < -widthPx * 0.4f) {
+                                        swipeX = 0f
+                                        removeItem(index)
+                                    } else swipeX = 0f
+                                },
+                                onDragCancel = { swipeX = 0f }
+                            ) { _, amount -> swipeX = (swipeX + amount).coerceIn(-widthPx.toFloat(), 0f) }
+                        } else Modifier
+                    )
+                    .then(
+                        if (multiselect) Modifier.pointerInput(item) {
+                            detectTapGestures { toggleSelected(item) }
+                        } else Modifier
+                    )
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .alpha(1f)
+                ) {
+                    if (canDrag) {
+                        Icon(
+                            painterResource(R.drawable.ic_baseline_drag_handle_24),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .padding(6.dp)
+                                .pointerInput(index) {
+                                    detectDragGestures(
+                                        onDragStart = { onDragStart(index) },
+                                        onDragEnd = onDragEnd,
+                                        onDragCancel = onDragEnd
+                                    ) { change, amount ->
+                                        change.consume()
+                                        onDrag(amount.y)
+                                    }
+                                }
+                        )
+                    }
+                    if (multiselect) {
+                        Checkbox(
+                            checked = item in selected,
+                            onCheckedChange = { toggleSelected(item) },
+                            enabled = canRemove
+                        )
+                    } else if (check.visibility == View.VISIBLE) {
+                        Switch(
+                            checked = check.isChecked,
+                            enabled = check.isEnabled,
+                            onCheckedChange = { check.isChecked = it },
+                            modifier = Modifier.padding(end = 4.dp)
+                        )
+                    }
+                    Text(
+                        text = showEntry(item),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                    )
+                    if (!multiselect) {
+                        if (editable && canRemove) {
+                            IconButton(onClick = {
+                                showEditDialog(ctx.getString(R.string.edit), item) {
+                                    if (it != item) updateItem(indexItem(item), it)
+                                }
+                            }) {
+                                Icon(painterResource(R.drawable.ic_baseline_edit_24), contentDescription = null)
+                            }
+                        }
+                        if (settings.visibility == View.VISIBLE) {
+                            IconButton(onClick = { settings.performClick() }) {
+                                Icon(painterResource(R.drawable.ic_baseline_settings_24), contentDescription = null)
+                            }
                         }
                     }
                 }
             }
-        })
-        doOnAttach { updateViewMargin() }
-        ViewCompat.setOnApplyWindowInsetsListener(this) { _, windowInsets ->
-            updateViewMargin(windowInsets)
-            windowInsets
         }
-        updateFAB()
     }
 
+    @Composable
+    private fun ListContent() {
+        val listState = rememberLazyListState()
+        var draggingIndex by remember { mutableIntStateOf(-1) }
+        var dragOffset by remember { mutableFloatStateOf(0f) }
+        val items = entries
+        LaunchedEffect(recyclerView.request) {
+            val position = recyclerView.request
+            if (position >= 0) {
+                listState.scrollToItem(position.coerceAtMost((items.size - 1).coerceAtLeast(0)))
+                recyclerView.request = -1
+            }
+        }
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+            ) {
+                itemsIndexed(items, key = { index, _ -> index }) { index, item ->
+                    val last = items.lastIndex
+                    val top = if (index == 0) 20.dp else 6.dp
+                    val bottom = if (index == last) 20.dp else 6.dp
+                    ItemRow(
+                        index = index,
+                        item = item,
+                        shape = RoundedCornerShape(top, top, bottom, bottom),
+                        dragging = draggingIndex == index,
+                        dragOffset = dragOffset,
+                        onDragStart = {
+                            draggingIndex = it
+                            dragOffset = 0f
+                        },
+                        onDrag = { dy ->
+                            dragOffset += dy
+                            val from = draggingIndex
+                            val info = listState.layoutInfo.visibleItemsInfo
+                            val current = info.firstOrNull { it.index == from } ?: return@ItemRow
+                            val center = current.offset + current.size / 2f + dragOffset
+                            val target = info.firstOrNull {
+                                it.index != from && center >= it.offset && center <= it.offset + it.size
+                            }
+                            if (target != null && removable(items[target.index])) {
+                                swapItem(from, target.index)
+                                dragOffset -= (target.offset - current.offset)
+                                draggingIndex = target.index
+                            }
+                        },
+                        onDragEnd = {
+                            draggingIndex = -1
+                            dragOffset = 0f
+                        }
+                    )
+                }
+            }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (fab.visible) 88.dp else 8.dp)
+            )
+            val fabClick = fab.onClick
+            if (fab.visible && fabClick != null) {
+                FloatingActionButton(
+                    onClick = fabClick,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(16.dp)
+                ) {
+                    Icon(painterResource(R.drawable.ic_baseline_plus_24), contentDescription = null)
+                }
+            }
+        }
+    }
+
+    override val root: View = ComposeView(ctx).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setContent {
+            FcitxSettingsTheme { this@BaseDynamicListUi.ListContent() }
+        }
+        // the FAB state of subclasses is set in `updateFAB()`
+    }
+
+    init {
+        updateFAB()
+    }
 }

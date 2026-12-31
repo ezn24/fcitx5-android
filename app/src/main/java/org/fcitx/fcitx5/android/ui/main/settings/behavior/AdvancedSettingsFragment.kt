@@ -11,8 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.Preference
-import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -22,7 +20,14 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.UserDataManager
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
+import org.fcitx.fcitx5.android.ui.compose.ManagedComposeFragment
+import org.fcitx.fcitx5.android.ui.compose.ManagedHooks
+import org.fcitx.fcitx5.android.ui.compose.SettingsGroup
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.utils.AppUtil
@@ -35,7 +40,7 @@ import org.fcitx.fcitx5.android.utils.iso8601UTCDateTime
 import org.fcitx.fcitx5.android.utils.queryFileName
 import org.fcitx.fcitx5.android.utils.toast
 
-class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance().advanced) {
+class AdvancedSettingsFragment : ManagedComposeFragment(AppPrefs.getInstance().advanced) {
 
     private val viewModel: MainViewModel by activityViewModels()
 
@@ -44,7 +49,20 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
     private lateinit var exportLauncher: ActivityResultLauncher<String>
 
     private lateinit var importLauncher: ActivityResultLauncher<String>
-    private var allowedPrefixesPreference: Preference? = null
+    private var prefixesSummary by mutableStateOf(allowedPrefixesSummaryText())
+
+    override val hooks: ManagedHooks by lazy {
+        ManagedHooks(
+            onClick = mapOf(
+                AppPrefs.getInstance().advanced.allowedPluginPrefixes.key to {
+                    PrefixListDialogFragment().show(childFragmentManager, PrefixListDialogFragment.TAG)
+                }
+            ),
+            summary = mapOf(
+                AppPrefs.getInstance().advanced.allowedPluginPrefixes.key to { prefixesSummary }
+            )
+        )
+    }
 
     private fun allowedPrefixesSummaryText(): String {
         return AppPrefs.getInstance().advanced.allowedPluginPrefixes
@@ -110,61 +128,51 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
             PrefixListDialogFragment.REQUEST_KEY,
             this
         ) { _, _ ->
-            allowedPrefixesPreference?.summary = allowedPrefixesSummaryText()
+            prefixesSummary = allowedPrefixesSummaryText()
         }
     }
 
-    override fun onPreferenceUiCreated(screen: PreferenceScreen) {
+    @Composable
+    override fun ColumnScopeAfter() {
         val ctx = requireContext()
-
-        // Set up click listener for allowed plugin prefixes
-        allowedPrefixesPreference =
-            screen.findPreference(AppPrefs.getInstance().advanced.allowedPluginPrefixes.key)
-        allowedPrefixesPreference?.apply {
-            setOnPreferenceClickListener {
-                PrefixListDialogFragment().show(childFragmentManager, PrefixListDialogFragment.TAG)
-                true
+        SettingsGroup {
+            action(
+                title = stringResource(R.string.browse_user_data_dir),
+                onLongClick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ({
+                    try {
+                        ctx.startActivity(buildPrimaryStorageIntent())
+                    } catch (e: Exception) {
+                        ctx.toast(e)
+                    }
+                }) else null,
+                onClick = {
+                    try {
+                        ctx.startActivity(buildDocumentsProviderIntent())
+                    } catch (e: Exception) {
+                        ctx.toast(e)
+                    }
+                }
+            )
+            action(stringResource(R.string.export_user_data)) {
+                lifecycleScope.withLoadingDialog(ctx) {
+                    viewModel.fcitx.runOnReady {
+                        save()
+                    }
+                    exportTimestamp = System.currentTimeMillis()
+                    exportLauncher.launch("fcitx5-android_${iso8601UTCDateTime(exportTimestamp)}.zip")
+                }
             }
-            // Show current prefixes as summary
-            summary = allowedPrefixesSummaryText()
-        }
-
-        screen.addPreference(
-            R.string.browse_user_data_dir,
-            onClick = {
-                try {
-                    ctx.startActivity(buildDocumentsProviderIntent())
-                } catch (e: Exception) {
-                    ctx.toast(e)
-                }
-            },
-            onLongClick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ({
-                try {
-                    ctx.startActivity(buildPrimaryStorageIntent())
-                } catch (e: Exception) {
-                    ctx.toast(e)
-                }
-            }) else null
-        )
-        screen.addPreference(R.string.export_user_data) {
-            lifecycleScope.withLoadingDialog(ctx) {
-                viewModel.fcitx.runOnReady {
-                    save()
-                }
-                exportTimestamp = System.currentTimeMillis()
-                exportLauncher.launch("fcitx5-android_${iso8601UTCDateTime(exportTimestamp)}.zip")
+            action(stringResource(R.string.import_user_data)) {
+                AlertDialog.Builder(ctx)
+                    .setIconAttribute(android.R.attr.alertDialogIcon)
+                    .setTitle(R.string.import_user_data)
+                    .setMessage(R.string.confirm_import_user_data)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        importLauncher.launch("application/zip")
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
             }
-        }
-        screen.addPreference(R.string.import_user_data) {
-            AlertDialog.Builder(ctx)
-                .setIconAttribute(android.R.attr.alertDialogIcon)
-                .setTitle(R.string.import_user_data)
-                .setMessage(R.string.confirm_import_user_data)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
-                    importLauncher.launch("application/zip")
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
         }
     }
 }

@@ -27,35 +27,15 @@ class InputMethodConfigFragment : FcitxPreferenceFragment() {
         fcitx.setImConfig(args.uniqueName, newConfig)
     }
 
-    override fun onPreferenceUiCreated(screen: PreferenceScreen) {
-        if (args.uniqueName != "keyboard-us") return
-        screen.addPreference(
-            R.string.english_word_list
-        ) {
-            navigateWithAnim(SettingsRoute.EnglishWordList)
-        }
-        screen.addPreference(
-            R.string.english_manage_dictionaries
-        ) {
-            navigateWithAnim(SettingsRoute.EnglishDictionaries)
-        }
-        screen.addPreference(R.string.english_emoji_dictionary) {
-            navigateWithAnim(SettingsRoute.EnglishEmojiDict)
-        }
-        screen.addPreference(
-            R.string.english_manage_phrase_books
-        ) {
-            navigateWithAnim(SettingsRoute.EnglishPhraseBooks)
-        }
-        screen.addPreference(
-            R.string.english_manage_custom_predictions
-        ) {
-            navigateWithAnim(SettingsRoute.EnglishCustomPredictions)
-        }
-        screen.addPreference(
-            R.string.english_manage_custom_phrase
-        ) {
-            navigateWithAnim(SettingsRoute.EnglishCustomPhrase)
-        }
+    override fun extraRoutes(): List<Pair<Int, Any>> {
+        if (args.uniqueName != "keyboard-us") return emptyList()
+        return listOf(
+            R.string.english_word_list to SettingsRoute.EnglishWordList,
+            R.string.english_manage_dictionaries to SettingsRoute.EnglishDictionaries,
+            R.string.english_emoji_dictionary to SettingsRoute.EnglishEmojiDict,
+            R.string.english_manage_phrase_books to SettingsRoute.EnglishPhraseBooks,
+            R.string.english_manage_custom_predictions to SettingsRoute.EnglishCustomPredictions,
+            R.string.english_manage_custom_phrase to SettingsRoute.EnglishCustomPhrase,
+        )
     }
 }

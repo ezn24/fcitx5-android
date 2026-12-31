@@ -19,17 +19,24 @@ import org.fcitx.fcitx5.android.core.data.DataManager
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
-import org.fcitx.fcitx5.android.ui.main.modified.MySwitchPreference
-import org.fcitx.fcitx5.android.utils.addPreference
 import org.fcitx.fcitx5.android.utils.iso8601UTCDateTime
 import org.fcitx.fcitx5.android.utils.setupForest
 import org.fcitx.fcitx5.android.utils.startActivity
 import org.fcitx.fcitx5.android.utils.toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import org.fcitx.fcitx5.android.ui.compose.ComposeSettingsFragment
+import org.fcitx.fcitx5.android.ui.compose.SettingsGroup
+import org.fcitx.fcitx5.android.ui.compose.SettingsPage
+import org.fcitx.fcitx5.android.ui.compose.SwitchRow
 import timber.log.Timber
 import java.io.File
 
-class DeveloperFragment : PaddingPreferenceFragment() {
+class DeveloperFragment : ComposeSettingsFragment() {
 
     private lateinit var hprofFile: File
     private lateinit var launcher: ActivityResultLauncher<String>
@@ -62,84 +69,80 @@ class DeveloperFragment : PaddingPreferenceFragment() {
         }
     }
 
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
-            addPreference(R.string.real_time_logs) {
-                startActivity<LogActivity>()
-            }
-            addPreference(MySwitchPreference(context).apply {
-                key = AppPrefs.getInstance().internal.verboseLog.key
-                setTitle(R.string.verbose_log)
-                setDefaultValue(false)
-                isIconSpaceReserved = false
-                isSingleLineTitle = false
-                setOnPreferenceChangeListener { _, newValue ->
-                    val verbose = (newValue as? Boolean) == true
-                    Timber.setupForest(verbose)
-                    FcitxDaemon.getFirstConnectionOrNull()?.runIfReady {
-                        setLogRule(verbose)
-                    }
-                    true
+    private fun confirm(title: Int, message: Int, onOk: () -> Unit) {
+        AlertDialog.Builder(requireContext())
+            .setTitle(title)
+            .setMessage(message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ -> onOk() }
+            .show()
+    }
+
+    @Composable
+    override fun Content() {
+        val ctx = requireContext()
+        val internal = AppPrefs.getInstance().internal
+        var verbose by remember { mutableStateOf(internal.verboseLog.getValue()) }
+        var inspector by remember { mutableStateOf(internal.editorInfoInspector.getValue()) }
+        SettingsPage {
+            SettingsGroup {
+                action(stringResource(R.string.real_time_logs)) { startActivity<LogActivity>() }
+                row { shape ->
+                    SwitchRow(
+                        shape = shape,
+                        title = stringResource(R.string.verbose_log),
+                        checked = verbose,
+                        onCheckedChange = {
+                            verbose = it
+                            internal.verboseLog.setValue(it)
+                            Timber.setupForest(it)
+                            FcitxDaemon.getFirstConnectionOrNull()?.runIfReady { setLogRule(it) }
+                        }
+                    )
                 }
-            })
-            addPreference(MySwitchPreference(context).apply {
-                key = AppPrefs.getInstance().internal.editorInfoInspector.key
-                setTitle(R.string.editor_info_inspector)
-                setDefaultValue(false)
-                isIconSpaceReserved = false
-                isSingleLineTitle = false
-            })
-            addPreference(R.string.restart_fcitx_instance) {
-                AlertDialog.Builder(context)
-                    .setTitle(R.string.restart_fcitx_instance)
-                    .setMessage(R.string.restart_fcitx_instance_confirm)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                row { shape ->
+                    SwitchRow(
+                        shape = shape,
+                        title = stringResource(R.string.editor_info_inspector),
+                        checked = inspector,
+                        onCheckedChange = {
+                            inspector = it
+                            internal.editorInfoInspector.setValue(it)
+                        }
+                    )
+                }
+                action(stringResource(R.string.restart_fcitx_instance)) {
+                    confirm(R.string.restart_fcitx_instance, R.string.restart_fcitx_instance_confirm) {
                         lifecycleScope.launch {
                             FcitxDaemon.restartFcitx()
-                            context.toast(R.string.done)
+                            ctx.toast(R.string.done)
                         }
                     }
-                    .show()
-            }
-            addPreference(R.string.delete_and_sync_data) {
-                AlertDialog.Builder(context)
-                    .setTitle(R.string.delete_and_sync_data)
-                    .setMessage(R.string.delete_and_sync_data_message)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                }
+                action(stringResource(R.string.delete_and_sync_data)) {
+                    confirm(R.string.delete_and_sync_data, R.string.delete_and_sync_data_message) {
                         lifecycleScope.launch {
-                            withContext(Dispatchers.IO) {
-                                DataManager.deleteAndSync()
-                            }
-                            context.toast(R.string.synced)
+                            withContext(Dispatchers.IO) { DataManager.deleteAndSync() }
+                            ctx.toast(R.string.synced)
                         }
                     }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
-            addPreference(R.string.clear_clb_db) {
-                AlertDialog.Builder(context)
-                    .setTitle(R.string.clear_clb_db)
-                    .setMessage(R.string.clear_clp_db_confirm)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                }
+                action(stringResource(R.string.clear_clb_db)) {
+                    confirm(R.string.clear_clb_db, R.string.clear_clp_db_confirm) {
                         lifecycleScope.launch {
-                            withContext(Dispatchers.IO) {
-                                ClipboardManager.nukeTable()
-                            }
-                            context.toast(R.string.done)
+                            withContext(Dispatchers.IO) { ClipboardManager.nukeTable() }
+                            ctx.toast(R.string.done)
                         }
                     }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
-            addPreference(R.string.capture_heap_dump) {
-                val fileName = "${context.packageName}_${iso8601UTCDateTime()}.hprof"
-                hprofFile = context.cacheDir.resolve(fileName)
-                System.gc()
-                Debug.dumpHprofData(hprofFile.absolutePath)
-                launcher.launch(fileName)
+                }
+                action(stringResource(R.string.capture_heap_dump)) {
+                    val fileName = "${ctx.packageName}_${iso8601UTCDateTime()}.hprof"
+                    hprofFile = ctx.cacheDir.resolve(fileName)
+                    System.gc()
+                    Debug.dumpHprofData(hprofFile.absolutePath)
+                    launcher.launch(fileName)
+                }
             }
         }
     }
-
 }

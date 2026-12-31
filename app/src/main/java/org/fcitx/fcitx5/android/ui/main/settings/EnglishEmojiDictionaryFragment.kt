@@ -22,6 +22,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.keyboard.EnglishEmojiDictionary
 import org.fcitx.fcitx5.android.data.keyboard.EnglishEmojiDictionary.Entry
+import org.fcitx.fcitx5.android.data.keyboard.EnglishEmojiTone
 import org.fcitx.fcitx5.android.ui.common.BaseDynamicListUi
 import org.fcitx.fcitx5.android.ui.main.EditDeleteMenuProvider
 import org.fcitx.fcitx5.android.ui.main.MainViewModel.ButtonMode
@@ -182,6 +183,7 @@ class EnglishEmojiDictionaryFragment : ProgressFragment() {
     private suspend fun persist(write: () -> Unit): Boolean =
         try {
             write()
+            EnglishEmojiTone.sync()
             FcitxDaemon.restartFcitx()
             true
         } catch (e: Exception) {

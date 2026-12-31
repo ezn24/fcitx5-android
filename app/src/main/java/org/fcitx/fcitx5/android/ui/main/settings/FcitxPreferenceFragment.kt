@@ -8,11 +8,15 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import androidx.activity.OnBackPressedCallback
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
-import androidx.preference.isEmpty
-import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -21,18 +25,33 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.RawConfig
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
-import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
+import org.fcitx.fcitx5.android.ui.compose.ComposeSettingsFragment
+import org.fcitx.fcitx5.android.ui.compose.SettingsGroup
+import org.fcitx.fcitx5.android.ui.compose.SettingsPage
+import org.fcitx.fcitx5.android.ui.compose.SettingsRow
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
-import org.fcitx.fcitx5.android.utils.addPreference
+import org.fcitx.fcitx5.android.utils.navigateWithAnim
 
-abstract class FcitxPreferenceFragment : PaddingPreferenceFragment() {
+abstract class FcitxPreferenceFragment : ComposeSettingsFragment() {
     abstract fun getPageTitle(): String
     abstract suspend fun obtainConfig(fcitx: FcitxAPI): RawConfig
     abstract suspend fun saveConfig(fcitx: FcitxAPI, newConfig: RawConfig)
 
+    /** Extra "navigate to" rows appended after the generated config (title resource to route). */
+    protected open fun extraRoutes(): List<Pair<Int, Any>> = emptyList()
+
     private lateinit var raw: RawConfig
     private var configLoaded = false
+
+    private sealed interface UiState {
+        data object Loading : UiState
+        class Ready(val segments: List<ConfigSegment>) : UiState
+        class Message(val title: String, val summary: String?) : UiState
+    }
+
+    private var uiState by mutableStateOf<UiState>(UiState.Loading)
+    private val revision = mutableIntStateOf(0)
 
     private val supportedExternalProtocol = 2
 
@@ -43,8 +62,6 @@ abstract class FcitxPreferenceFragment : PaddingPreferenceFragment() {
 
     private val fcitx: FcitxConnection
         get() = viewModel.fcitx
-
-    protected open fun onPreferenceUiCreated(screen: PreferenceScreen) {}
 
     private fun save() {
         if (!configLoaded) return
@@ -73,30 +90,11 @@ abstract class FcitxPreferenceFragment : PaddingPreferenceFragment() {
             })
     }
 
-    /**
-     * **TLDR:**
-     * Intentionally empty, since we need to create PreferenceScreen during onStart,
-     * or it will crash when MainActivity relaunches.
-     *
-     * **Long version:**
-     * When `MainActivity` relaunches, its `onCreate` get called, and somewhere in `super.onCreate`
-     * decided to `restoreChildFragmentState` of `NavHostFragment`, thus recreate the child fragment.
-     * If that fragment was derived from `FcitxPreferenceFragment`, it needs to call `obtainConfig`
-     * which would need the route params, and in turn needs `NavGraph`.
-     * But at this time it's still in `MainActivity`'s `super.onCreate`, the Activity did not have
-     * chance to set up `NavGraph` on `navController`, so accessing `lazyRoute` would crash.
-     *
-     * That is to say, if we declare `app:navGraph` on `<FragmentContainerView />` in `activity_main.xml`,
-     * the graph would have been initialized when `NavHostFragment` got inflated, and does not suffer
-     * from this problem? But maintain navigation destinations in XML is too tedious ...
-     */
-    final override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-    }
-
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        // make sure to create preference only once since `onViewCreated` is also called on Fragment resume
-        if (preferenceScreen?.isEmpty() == false) return
+        // the config is loaded here (not in onCreate): the route params need the NavGraph,
+        // which is not ready yet while MainActivity restores child fragments
+        if (uiState !is UiState.Loading || configLoaded) return
         val context = requireContext()
         lifecycleScope.withLoadingDialog(context) {
             raw = fcitx.runOnReady { obtainConfig(this) }
@@ -104,29 +102,49 @@ abstract class FcitxPreferenceFragment : PaddingPreferenceFragment() {
             val requiredExternalProtocol = maxRequiredExternalProtocol(raw)
             val protocolCompatible = requiredExternalProtocol <= supportedExternalProtocol
             configLoaded = hasCfgDesc && protocolCompatible
-            preferenceScreen = if (configLoaded) {
-                PreferenceScreenFactory.create(
-                    preferenceManager, parentFragmentManager, raw, ::save
-                ).apply {
-                    if (isEmpty()) {
-                        addPreference(R.string.no_config_options)
-                    }
-                    onPreferenceUiCreated(this)
-                }
+            uiState = if (configLoaded) {
+                UiState.Ready(PreferenceScreenFactory.segments(raw))
             } else if (hasCfgDesc && !protocolCompatible) {
-                preferenceManager.createPreferenceScreen(context).apply {
-                    addPreference(
-                        R.string.config_protocol_not_supported_title,
-                        context.getString(
-                            R.string.config_protocol_not_supported_summary,
-                            requiredExternalProtocol,
-                            supportedExternalProtocol
-                        )
+                UiState.Message(
+                    context.getString(R.string.config_protocol_not_supported_title),
+                    context.getString(
+                        R.string.config_protocol_not_supported_summary,
+                        requiredExternalProtocol,
+                        supportedExternalProtocol
                     )
-                }
+                )
             } else {
-                preferenceManager.createPreferenceScreen(context).apply {
-                    addPreference(R.string.config_addon_not_loaded)
+                UiState.Message(context.getString(R.string.config_addon_not_loaded), null)
+            }
+        }
+    }
+
+    @Composable
+    override fun Content() {
+        val state = uiState
+        SettingsPage {
+            when (state) {
+                UiState.Loading -> {}
+                is UiState.Message -> SettingsGroup {
+                    row { shape -> SettingsRow(shape, state.title, state.summary) }
+                }
+                is UiState.Ready -> {
+                    if (state.segments.isEmpty()) {
+                        SettingsGroup {
+                            row { shape ->
+                                SettingsRow(shape, stringResource(R.string.no_config_options))
+                            }
+                        }
+                    }
+                    PreferenceScreenFactory.Segments(this@FcitxPreferenceFragment, state.segments, revision, ::save)
+                    val extras = extraRoutes()
+                    if (extras.isNotEmpty()) {
+                        SettingsGroup {
+                            extras.forEach { (title, route) ->
+                                action(stringResource(title)) { navigateWithAnim(route) }
+                            }
+                        }
+                    }
                 }
             }
         }

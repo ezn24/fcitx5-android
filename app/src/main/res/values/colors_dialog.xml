@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dialog_surface">#FFF3F6F9</color>
+    <color name="dialog_accent">#FF29627F</color>
+    <color name="dialog_text">#FF1B1F22</color>
+    <color name="dialog_text_secondary">#FF51595E</color>
+</resources>
