@@ -47,26 +47,30 @@ import splitties.views.backgroundColor
  * 3. Automatic recommended values
  * 4. Support for foldable devices with multiple DPI
  */
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 class SplitKeyboardCalibrationActivity : AppCompatActivity() {
     private val previewIme = PreviewInputMethodEntry.create()
 
-    private lateinit var toolbar: Toolbar
-    private lateinit var previewKeyboardContainer: FrameLayout
+    private val previewKeyboardContainer by lazy { FrameLayout(this) }
     private var previewKeyboard: TextKeyboard? = null
     private val previewBlurMask by lazy { PreviewKeyBlurMaskView(this) }
 
-    private lateinit var thresholdSeekBar: SeekBar
-    private lateinit var gapSeekBar: SeekBar
-    private lateinit var thresholdValueText: TextView
-    private lateinit var gapValueText: TextView
-    private lateinit var deviceInfoText: TextView
+    private var deviceInfoString by androidx.compose.runtime.mutableStateOf("")
 
     private val splitKeyboardManager by lazy { SplitKeyboardStateManager.getInstance() }
     private val prefs by lazy { AppPrefs.getInstance() }
     private val keyboardPrefs by lazy { prefs.keyboard }
 
-    private var currentThreshold: Int = 470
-    private var currentGap: Int = 20
+    private var currentThreshold by androidx.compose.runtime.mutableIntStateOf(470)
+    private var currentGap by androidx.compose.runtime.mutableIntStateOf(20)
     private var currentKeyboardWidth: Int = 0
 
     private var deviceInfo: DeviceInfoCollector.DeviceInfo? = null
@@ -98,19 +102,6 @@ class SplitKeyboardCalibrationActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(createContent())
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.setTitle(R.string.split_keyboard_calibration_title)
-
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
-        }
-        ViewCompat.requestApplyInsets(toolbar)
-
         deviceInfo = DeviceInfoCollector.collect(this)
         // Read values via SplitKeyboardStateManager (which reads from SharedPreferences directly)
         currentThreshold = splitKeyboardManager.getSplitKeyboardThreshold()
@@ -118,25 +109,12 @@ class SplitKeyboardCalibrationActivity : AppCompatActivity() {
         lastOrientation = resources.configuration.orientation
         refreshCurrentKeyboardWidth()
 
-        // Sync SeekBar and TextView with current values
-        thresholdSeekBar.progress = currentThreshold - THRESHOLD_MIN
-        gapSeekBar.progress = currentGap - GAP_MIN
-        thresholdValueText.text = "$currentThreshold dp"
-        gapValueText.text = "$currentGap %"
-
-        updatePreview()
+        setContent { Screen() }
+        previewKeyboardContainer.post { updatePreview() }
         updateDeviceInfo()
-        
+
         // Listen to keyboard height/size changes to update preview in real-time
         keyboardPrefs.registerOnChangeListener(onKeyboardSizeChangeListener)
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        android.R.id.home -> {
-            finish()
-            true
-        }
-        else -> super.onOptionsItemSelected(item)
     }
 
     override fun onDestroy() {
@@ -163,261 +141,91 @@ class SplitKeyboardCalibrationActivity : AppCompatActivity() {
         }
     }
 
-    private fun createContent(): View {
-        val mainLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            backgroundColor = styledColor(android.R.attr.colorBackground)
-        }
-
-        toolbar = Toolbar(this).apply {
-            setBackgroundColor(styledColor(android.R.attr.colorPrimary))
-        }
-        mainLayout.addView(toolbar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        val scrollView = ScrollView(this).apply {
-            isFillViewport = true
-        }
-        val contentLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        scrollView.addView(contentLayout, ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        contentLayout.addView(deviceInfoPanel(), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            setMargins(dp(16), dp(8), dp(16), dp(8))
-        })
-
-        contentLayout.addView(previewSection(), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        contentLayout.addView(controlPanel(), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            setMargins(dp(16), dp(8), dp(16), dp(16))
-        })
-
-        mainLayout.addView(scrollView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            0
-        ).apply {
-            weight = 1f
-        })
-
-        return mainLayout
-    }
-
-    private fun deviceInfoPanel(): View {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            backgroundColor = styledColor(android.R.attr.colorButtonNormal)
-        }
-
-        layout.addView(TextView(this).apply {
-            text = getString(R.string.split_keyboard_device_info)
-            textSize = 15f
-            setTextColor(styledColor(android.R.attr.textColorPrimary))
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            setMargins(dp(12), dp(10), dp(12), dp(4))
-        })
-
-        deviceInfoText = TextView(this).apply {
-            textSize = 13f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-        }
-        layout.addView(deviceInfoText, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            setMargins(dp(12), 0, dp(12), dp(10))
-        })
-
-        return layout
-    }
-
-    private fun previewSection(): View {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-
-        previewKeyboardContainer = FrameLayout(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorButtonNormal)
-            minimumHeight = dp(200)
-        }
-        layout.addView(previewKeyboardContainer, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            setMargins(dp(16), dp(8), dp(16), dp(8))
-        })
-
-        return layout
-    }
-
-    private fun controlPanel(): View {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        val thresholdRow = createSeekBarRow(
-            title = getString(R.string.split_keyboard_threshold_label),
-            minValue = THRESHOLD_MIN,
-            maxValue = THRESHOLD_MAX,
-            initialValue = currentThreshold,
-            onValueChanged = { value ->
-                currentThreshold = value
-                thresholdValueText.text = "$value dp"
-                // Update internal prefs to trigger preview keyboard reload
-                splitKeyboardManager.setSplitKeyboardThreshold(value)
-                previewKeyboard?.refreshStyle()
-                previewBlurMask.refreshMask(hierarchyChanged = true)
-                updateDeviceInfo()
-            },
-            valueTextProvider = { "$it dp" }
-        )
-        layout.addView(thresholdRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        thresholdSeekBar = thresholdRow.findViewById<SeekBar>(R.id.seekbar)
-        thresholdValueText = thresholdRow.findViewById<TextView>(R.id.value_text)
-
-        val gapRow = createSeekBarRow(
-            title = getString(R.string.split_keyboard_gap_label),
-            minValue = GAP_MIN,
-            maxValue = GAP_MAX,
-            initialValue = currentGap,
-            onValueChanged = { value ->
-                currentGap = value
-                gapValueText.text = "$value %"
-                // Update internal prefs to trigger preview keyboard reload
-                splitKeyboardManager.setSplitGapPercent(value)
-                previewKeyboard?.refreshStyle()
-                previewBlurMask.refreshMask(hierarchyChanged = true)
-                updateDeviceInfo()
-            },
-            valueTextProvider = { "$it %" }
-        )
-        layout.addView(gapRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        gapSeekBar = gapRow.findViewById<SeekBar>(R.id.seekbar)
-        gapValueText = gapRow.findViewById<TextView>(R.id.value_text)
-
-        val buttonLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-
-        buttonLayout.addView(Button(this).apply {
-            text = getString(R.string.split_keyboard_auto_calibrate)
-            isAllCaps = false
-            setOnClickListener { autoCalibrate() }
-        }, LinearLayout.LayoutParams(0, dp(44)).apply {
-            weight = 1f
-            setMargins(dp(16), dp(8), dp(8), dp(8))
-        })
-
-        buttonLayout.addView(Button(this).apply {
-            text = getString(R.string.split_keyboard_reset)
-            isAllCaps = false
-            setOnClickListener { resetToDefaults() }
-        }, LinearLayout.LayoutParams(0, dp(44)).apply {
-            weight = 1f
-            setMargins(dp(8), dp(8), dp(16), dp(8))
-        })
-
-        layout.addView(buttonLayout, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        return layout
-    }
-
-    private fun createSeekBarRow(
-        title: String,
-        minValue: Int,
-        maxValue: Int,
-        initialValue: Int,
-        onValueChanged: (Int) -> Unit,
-        valueTextProvider: (Int) -> String = { "$it" }
-    ): View {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-        }
-
-        val headerLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        headerLayout.addView(TextView(this).apply {
-            text = title
-            textSize = 14f
-            setTextColor(styledColor(android.R.attr.textColorPrimary))
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            weight = 1f
-        })
-
-        val valueTextView = TextView(this).apply {
-            id = R.id.value_text
-            text = valueTextProvider(initialValue)
-            textSize = 14f
-            setTextColor(styledColor(android.R.attr.colorAccent))
-            minWidth = dp(60)
-            gravity = Gravity.END
-        }
-        headerLayout.addView(valueTextView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        layout.addView(headerLayout, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        layout.addView(SeekBar(this).apply {
-            id = R.id.seekbar
-            max = maxValue - minValue
-            progress = initialValue - minValue
-
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        val value = progress + minValue
-                        valueTextView.text = valueTextProvider(value)
-                        onValueChanged(value)
+    @androidx.compose.runtime.Composable
+    private fun Screen() {
+        SettingsScaffold(
+            title = androidx.compose.ui.res.stringResource(R.string.split_keyboard_calibration_title),
+            onBack = { finish() }
+        ) { padding ->
+            androidx.compose.foundation.layout.Column(
+                androidx.compose.ui.Modifier
+                    .padding(padding)
+                    .padding(16.dp)
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+            ) {
+                androidx.compose.material3.Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+                ) {
+                    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp)) {
+                        androidx.compose.material3.Text(
+                            androidx.compose.ui.res.stringResource(R.string.split_keyboard_device_info),
+                            style = androidx.compose.material3.MaterialTheme.typography.titleSmall
+                        )
+                        androidx.compose.material3.Text(
+                            deviceInfoString,
+                            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = androidx.compose.ui.Modifier.padding(top = 4.dp)
+                        )
                     }
                 }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-            })
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            setMargins(0, dp(4), 0, dp(4))
-        })
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { previewKeyboardContainer },
+                    modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+                )
+                SliderRow(
+                    androidx.compose.ui.res.stringResource(R.string.split_keyboard_threshold_label),
+                    currentThreshold, THRESHOLD_MIN, THRESHOLD_MAX, "dp"
+                ) { value ->
+                    currentThreshold = value
+                    splitKeyboardManager.setSplitKeyboardThreshold(value)
+                    previewKeyboard?.refreshStyle()
+                    previewBlurMask.refreshMask(hierarchyChanged = true)
+                    updateDeviceInfo()
+                }
+                SliderRow(
+                    androidx.compose.ui.res.stringResource(R.string.split_keyboard_gap_label),
+                    currentGap, GAP_MIN, GAP_MAX, "%"
+                ) { value ->
+                    currentGap = value
+                    splitKeyboardManager.setSplitGapPercent(value)
+                    previewKeyboard?.refreshStyle()
+                    previewBlurMask.refreshMask(hierarchyChanged = true)
+                    updateDeviceInfo()
+                }
+                androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = { autoCalibrate() },
+                        modifier = androidx.compose.ui.Modifier.weight(1f)
+                    ) { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.split_keyboard_auto_calibrate)) }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { resetToDefaults() },
+                        modifier = androidx.compose.ui.Modifier.weight(1f)
+                    ) { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.split_keyboard_reset)) }
+                }
+            }
+        }
+    }
 
-        return layout
+    @androidx.compose.runtime.Composable
+    private fun SliderRow(title: String, value: Int, min: Int, max: Int, unit: String, onChange: (Int) -> Unit) {
+        androidx.compose.foundation.layout.Column {
+            androidx.compose.foundation.layout.Row {
+                androidx.compose.material3.Text(title, modifier = androidx.compose.ui.Modifier.weight(1f))
+                androidx.compose.material3.Text(
+                    "$value $unit",
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.primary
+                )
+            }
+            androidx.compose.material3.Slider(
+                value = value.toFloat(),
+                onValueChange = { onChange(it.toInt()) },
+                valueRange = min.toFloat()..max.toFloat()
+            )
+        }
     }
 
     private fun updatePreview() {
@@ -552,7 +360,7 @@ class SplitKeyboardCalibrationActivity : AppCompatActivity() {
             }
         }
 
-        deviceInfoText.text = infoText
+        deviceInfoString = infoText
     }
 
     private fun calculateRecommendedThreshold(info: DeviceInfoCollector.DeviceInfo): Pair<Int, String> {
@@ -588,7 +396,6 @@ class SplitKeyboardCalibrationActivity : AppCompatActivity() {
         val (recommended, reason) = calculateRecommendedThreshold(info)
 
         currentThreshold = recommended
-        thresholdSeekBar.progress = recommended - THRESHOLD_MIN
 
         val recommendedGap = when (info.deviceType) {
             DeviceType.TABLET -> 25
@@ -596,10 +403,7 @@ class SplitKeyboardCalibrationActivity : AppCompatActivity() {
             else -> 18
         }
         currentGap = recommendedGap
-        gapSeekBar.progress = recommendedGap - GAP_MIN
 
-        thresholdValueText.text = "$recommended dp"
-        gapValueText.text = "$recommendedGap %"
         
         // Save settings to trigger external keyboard refresh
         splitKeyboardManager.setSplitKeyboardThreshold(recommended)
@@ -616,11 +420,7 @@ class SplitKeyboardCalibrationActivity : AppCompatActivity() {
         currentGap = DEFAULT_GAP
         refreshCurrentKeyboardWidth()
 
-        thresholdSeekBar.progress = DEFAULT_THRESHOLD - THRESHOLD_MIN
-        gapSeekBar.progress = DEFAULT_GAP - GAP_MIN
 
-        thresholdValueText.text = "$DEFAULT_THRESHOLD dp"
-        gapValueText.text = "$DEFAULT_GAP %"
         
         // Save settings to trigger external keyboard refresh
         splitKeyboardManager.setSplitKeyboardThreshold(DEFAULT_THRESHOLD)

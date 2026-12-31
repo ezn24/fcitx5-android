@@ -4,41 +4,56 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings.behavior
 
-import android.app.AlertDialog
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
 import android.os.Build
 import android.os.Bundle
-import android.view.Menu
-import android.view.MenuItem
-import android.view.View
-import android.widget.CheckBox
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.Toolbar
+import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
-import androidx.core.view.ViewCompat
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily as ComposeFontFamily
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
-import androidx.recyclerview.widget.ItemTouchHelper
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.input.AutoScaleTextView
-import org.fcitx.fcitx5.android.input.font.FontProviders
-import splitties.dimensions.dp
-import splitties.resources.styledColor
-import splitties.views.backgroundColor
-import splitties.views.dsl.core.add
-import splitties.views.dsl.core.matchParent
-import splitties.views.dsl.core.wrapContent
-import org.fcitx.fcitx5.android.utils.toast
 import java.io.File
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+import org.fcitx.fcitx5.android.input.font.FontProviders
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+import org.fcitx.fcitx5.android.utils.toast
 
 class FontsetEditorActivity : AppCompatActivity() {
 
@@ -48,18 +63,6 @@ class FontsetEditorActivity : AppCompatActivity() {
         val sample: String,
         val defaultFontSize: Float = 20f
     )
-
-    private data class FontRowViews(
-        val preview: TextView,
-        val value: TextView
-    )
-
-    private val toolbar by lazy {
-        Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-        }
-    }
 
     private val fontsetFile by lazy {
         org.fcitx.fcitx5.android.input.config.ConfigProviders.provider.fontsetFile()
@@ -82,93 +85,193 @@ class FontsetEditorActivity : AppCompatActivity() {
 
     private val selectedFonts: MutableMap<String, MutableList<String>> = mutableMapOf()
     private val selectedFontSizes: MutableMap<String, Float> = mutableMapOf()
-    private val rowViews: MutableMap<String, FontRowViews> = mutableMapOf()
-    private val fontSizeViews: MutableMap<String, TextView> = mutableMapOf()
     private var availableFonts: List<String> = emptyList()
-    private var saveMenuItem: MenuItem? = null
+    private var revision by mutableIntStateOf(0)
 
-    // Snapshots of initial state for dirty detection
     private lateinit var initialFonts: Map<String, List<String>>
     private lateinit var initialSizes: Map<String, Float>
 
-    private val listContainer by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(16)
-            setPadding(pad, pad, pad, pad)
-        }
-    }
-
-    private val scrollView by lazy {
-        ScrollView(this).apply {
-            isFillViewport = true
-            addView(
-                listContainer,
-                android.widget.FrameLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-        }
-    }
-
-    private val ui by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(
-                toolbar,
-                LinearLayout.LayoutParams(matchParent, wrapContent)
-            )
-            addView(
-                scrollView,
-                LinearLayout.LayoutParams(matchParent, 0).apply {
-                    weight = 1f
-                }
-            )
-        }
+    private fun hasChanges() = entries.any { e ->
+        selectedFonts[e.key] != initialFonts[e.key] || selectedFontSizes[e.key] != initialSizes[e.key]
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(ui)
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.setTitle(R.string.edit_fontset)
-
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
-        }
-        ViewCompat.requestApplyInsets(toolbar)
-
         loadState()
-        buildRows()
-        refreshRows()
+        setContent {
+            var pickerEntry by remember { mutableStateOf<FontEntry?>(null) }
+            var sizeEntry by remember { mutableStateOf<FontEntry?>(null) }
+            val rev = revision
+            SettingsScaffold(
+                title = stringResource(R.string.edit_fontset),
+                onBack = { finish() },
+                actions = {
+                    TextButton(onClick = { saveFontset() }, enabled = rev >= 0 && hasChanges()) {
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            ) { padding ->
+                Column(
+                    Modifier
+                        .padding(padding)
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.fontset_editor_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    entries.forEach { entry ->
+                        val selected = selectedFonts[entry.key].orEmpty()
+                        val size = selectedFontSizes[entry.key] ?: entry.defaultFontSize
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { openPicker(entry) { pickerEntry = it } }
+                        ) {
+                            Column(Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        stringResource(entry.titleRes),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { sizeEntry = entry }) {
+                                        Text(stringResource(R.string.font_size_value, size.toInt()))
+                                    }
+                                }
+                                Text(
+                                    entry.sample,
+                                    fontSize = 20.sp,
+                                    fontFamily = buildTypeface(selected)?.let { androidx.compose.ui.text.font.FontFamily(it) },
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                if (selected.isNotEmpty()) {
+                                    Text(
+                                        selected.joinToString(", "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            pickerEntry?.let { entry ->
+                FontPickerDialog(entry, onDismiss = { pickerEntry = null }) {
+                    selectedFonts[entry.key] = it.toMutableList()
+                    revision++
+                    pickerEntry = null
+                }
+            }
+            sizeEntry?.let { entry ->
+                FontSizeDialog(entry, onDismiss = { sizeEntry = null }) {
+                    selectedFontSizes[entry.key] = it
+                    revision++
+                    sizeEntry = null
+                }
+            }
+        }
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        val item = menu.add(Menu.NONE, MENU_SAVE_ID, Menu.NONE, "${getString(R.string.save)}")
-        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-        saveMenuItem = item
-        item.isEnabled = false
-        return true
+    private fun openPicker(entry: FontEntry, show: (FontEntry) -> Unit) {
+        if (availableFonts.isEmpty()) {
+            toast(getString(R.string.no_fonts_found))
+            return
+        }
+        show(entry)
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        android.R.id.home -> {
-            finish()
-            true
+    @Composable
+    private fun FontPickerDialog(entry: FontEntry, onDismiss: () -> Unit, onOk: (List<String>) -> Unit) {
+        val order = remember {
+            val current = selectedFonts[entry.key].orEmpty().filter { it in availableFonts }
+            mutableStateListOf<String>().apply { addAll(current + availableFonts.filter { it !in current }) }
         }
-
-        MENU_SAVE_ID -> {
-            saveFontset()
-            true
+        val checked = remember {
+            mutableStateListOf<String>().apply { addAll(selectedFonts[entry.key].orEmpty().filter { it in availableFonts }) }
         }
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(entry.titleRes)) },
+            text = {
+                LazyColumn {
+                    itemsIndexed(order, key = { _, n -> n }) { index, name ->
+                        val on = name in checked
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = on, onCheckedChange = { v ->
+                                if (v) checked.add(name) else checked.remove(name)
+                            })
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (on) {
+                                val i = checked.indexOf(name)
+                                IconButton(
+                                    enabled = i > 0,
+                                    onClick = {
+                                        val prev = checked[i - 1]
+                                        checked[i - 1] = name; checked[i] = prev
+                                    }
+                                ) { Text("↑") }
+                                IconButton(
+                                    enabled = i < checked.size - 1,
+                                    onClick = {
+                                        val next = checked[i + 1]
+                                        checked[i + 1] = name; checked[i] = next
+                                    }
+                                ) { Text("↓") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { onOk(checked.toList()) }) { Text(stringResource(android.R.string.ok)) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } }
+        )
+    }
 
-        else -> super.onOptionsItemSelected(item)
+    @Composable
+    private fun FontSizeDialog(entry: FontEntry, onDismiss: () -> Unit, onOk: (Float) -> Unit) {
+        var size by remember { mutableFloatStateOf(selectedFontSizes[entry.key] ?: entry.defaultFontSize) }
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.font_size_editor_title, stringResource(entry.titleRes))) },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Slider(value = size, onValueChange = { size = it.toInt().toFloat() }, valueRange = 8f..72f)
+                    Text(stringResource(R.string.font_size_value, size.toInt()), style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        entry.sample,
+                        fontSize = size.sp,
+                        textAlign = TextAlign.Center,
+                        fontFamily = buildTypeface(selectedFonts[entry.key].orEmpty())?.let { androidx.compose.ui.text.font.FontFamily(it) },
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                    Text(
+                        stringResource(R.string.font_size_editor_hint, 8, 72),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { onOk(size.coerceIn(8f, 72f)) }) { Text(stringResource(android.R.string.ok)) } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { onOk(entry.defaultFontSize) }) { Text(stringResource(R.string.reset)) }
+                    TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+                }
+            }
+        )
     }
 
     private fun loadState() {
@@ -201,353 +304,6 @@ class FontsetEditorActivity : AppCompatActivity() {
         }
         initialFonts = selectedFonts.mapValues { it.value.toList() }
         initialSizes = selectedFontSizes.toMap()
-    }
-
-    private fun updateSaveButtonState() {
-        val hasChanges = entries.any { entry ->
-            selectedFonts[entry.key] != initialFonts[entry.key] ||
-            selectedFontSizes[entry.key] != initialSizes[entry.key]
-        }
-        saveMenuItem?.isEnabled = hasChanges
-    }
-
-    private fun buildRows() {
-        listContainer.removeAllViews()
-
-        val hint = TextView(this).apply {
-            text = getString(R.string.fontset_editor_hint)
-            textSize = 12f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-            setPadding(0, 0, 0, dp(8))
-        }
-        listContainer.addView(hint)
-
-        entries.forEachIndexed { index, entry ->
-            val openPicker = { openFontPicker(entry) }
-            val openFontSizeEditor = { openFontSizeEditor(entry) }
-
-            val titleRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, dp(12), 0, dp(4))
-                setOnClickListener { openPicker() }
-            }
-
-            val title = TextView(this).apply {
-                text = getString(entry.titleRes)
-                setTextColor(styledColor(android.R.attr.textColorPrimary))
-                textSize = 15f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    weight = 1f
-                }
-            }
-            titleRow.addView(title)
-
-            val fontSizeValue = TextView(this).apply {
-                textSize = 13f
-                setTextColor(styledColor(android.R.attr.textColorSecondary))
-                setPadding(dp(8), 0, dp(4), 0)
-                gravity = android.view.Gravity.END
-                setOnClickListener { openFontSizeEditor(entry) }
-            }
-            titleRow.addView(fontSizeValue)
-
-            val fontSizeGear = TextView(this).apply {
-                text = "⚙"
-                textSize = 14f
-                alpha = 0.6f
-                setPadding(0, 0, dp(4), 0)
-                setOnClickListener { openFontSizeEditor(entry) }
-            }
-            titleRow.addView(fontSizeGear)
-
-            listContainer.addView(titleRow)
-
-            val preview = TextView(this).apply {
-                text = entry.sample
-                textSize = 20f
-                setPadding(0, dp(4), 0, 0)
-                setOnClickListener { openPicker() }
-            }
-            listContainer.addView(preview)
-
-            val value = TextView(this).apply {
-                textSize = 13f
-                setTextColor(styledColor(android.R.attr.textColorSecondary))
-                setPadding(0, dp(4), 0, 0)
-                setOnClickListener { openPicker() }
-            }
-            listContainer.addView(value)
-
-            val divider = View(this).apply {
-                setBackgroundColor(
-                    runCatching { styledColor(android.R.attr.colorControlNormal) }
-                        .getOrDefault(0x33000000)
-                )
-                alpha = 0.35f
-            }
-            listContainer.addView(
-                divider,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(1)
-                )
-            )
-
-            rowViews[entry.key] = FontRowViews(preview, value)
-            fontSizeViews[entry.key] = fontSizeValue
-        }
-    }
-
-    private fun refreshRows() {
-        entries.forEach { entry ->
-            val selected = selectedFonts[entry.key].orEmpty()
-            val row = rowViews[entry.key] ?: return@forEach
-            row.value.text = if (selected.isEmpty()) {
-                ""
-            } else {
-                selected.joinToString(", ")
-            }
-            row.value.visibility = if (selected.isEmpty()) View.GONE else View.VISIBLE
-            row.preview.typeface = buildTypeface(selected)
-            
-            // Update font size display
-            val fontSizeView = fontSizeViews[entry.key]
-            val fontSize = selectedFontSizes[entry.key] ?: entry.defaultFontSize
-            fontSizeView?.text = getString(R.string.font_size_value, fontSize.toInt())
-        }
-    }
-
-    private fun openFontPicker(entry: FontEntry) {
-        if (availableFonts.isEmpty()) {
-            toast(getString(R.string.no_fonts_found))
-            return
-        }
-        val current = selectedFonts[entry.key].orEmpty().filter { it in availableFonts }
-        val selectedOrder = current.toMutableList()
-        val allOrdered = mutableListOf<String>().apply {
-            addAll(selectedOrder)
-            addAll(availableFonts.filter { it !in selectedOrder })
-        }
-
-        class FontItemHolder(
-            row: LinearLayout,
-            val order: TextView,
-            val checkbox: CheckBox
-        ) : RecyclerView.ViewHolder(row)
-
-        val adapter = object : RecyclerView.Adapter<FontItemHolder>() {
-            override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): FontItemHolder {
-                val row = LinearLayout(this@FontsetEditorActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    val pv = dp(4)
-                    setPadding(0, pv, 0, pv)
-                }
-                val orderLabel = TextView(this@FontsetEditorActivity).apply {
-                    width = dp(24)
-                }
-                val checkBox = CheckBox(this@FontsetEditorActivity)
-                row.addView(orderLabel)
-                row.addView(
-                    checkBox,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                )
-
-                return FontItemHolder(row, orderLabel, checkBox)
-            }
-
-            override fun getItemCount(): Int = allOrdered.size
-
-            override fun onBindViewHolder(holder: FontItemHolder, position: Int) {
-                val fontName = allOrdered[position]
-                val selectedIndex = selectedOrder.indexOf(fontName)
-                val selected = selectedIndex >= 0
-
-                holder.order.text = if (selected) "${selectedIndex + 1}." else ""
-
-                holder.checkbox.setOnCheckedChangeListener(null)
-                holder.checkbox.text = fontName
-                holder.checkbox.isChecked = selected
-                holder.checkbox.setOnCheckedChangeListener { _, checked ->
-                    val adapterPos = holder.bindingAdapterPosition
-                    if (adapterPos == RecyclerView.NO_POSITION) return@setOnCheckedChangeListener
-                    val name = allOrdered[adapterPos]
-                    val currentlySelected = name in selectedOrder
-                    if (checked) {
-                        if (!currentlySelected) {
-                            allOrdered.removeAt(adapterPos)
-                            val insertPos = selectedOrder.size
-                            selectedOrder.add(name)
-                            allOrdered.add(insertPos, name)
-                            // 精确刷新受影响的 item
-                            notifyItemRemoved(adapterPos)
-                            notifyItemInserted(insertPos)
-                        }
-                    } else {
-                        if (currentlySelected) {
-                            selectedOrder.remove(name)
-                            allOrdered.removeAt(adapterPos)
-                            allOrdered.add(name)
-                            // 精确刷新受影响的 item
-                            notifyItemRemoved(adapterPos)
-                            notifyItemInserted(allOrdered.size - 1)
-                        }
-                    }
-                }
-            }
-        }
-
-        val recycler = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@FontsetEditorActivity)
-            this.adapter = adapter
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-
-        val itemTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
-            ItemTouchHelper.UP or ItemTouchHelper.DOWN,
-            0
-        ) {
-            override fun onMove(
-                recyclerView: RecyclerView,
-                viewHolder: RecyclerView.ViewHolder,
-                target: RecyclerView.ViewHolder
-            ): Boolean {
-                val from = viewHolder.bindingAdapterPosition
-                val to = target.bindingAdapterPosition
-                if (from < 0 || to < 0) return false
-
-                val selectedCount = selectedOrder.size
-                if (from >= selectedCount || to >= selectedCount) return false
-
-                val moving = allOrdered.removeAt(from)
-                allOrdered.add(to, moving)
-
-                selectedOrder.clear()
-                selectedOrder.addAll(allOrdered.take(selectedCount))
-
-                adapter.notifyItemMoved(from, to)
-                // 只刷新受影响的 item 范围
-                val minPos = minOf(from, to)
-                val maxPos = maxOf(from, to)
-                adapter.notifyItemRangeChanged(minPos, maxPos - minPos + 1)
-                return true
-            }
-
-            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
-
-            override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
-                super.onSelectedChanged(viewHolder, actionState)
-                if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null) {
-                    // 高亮拖拽中的 item
-                    viewHolder.itemView.alpha = 0.85f
-                    viewHolder.itemView.translationZ = 10f
-                    // 添加背景色增强反馈
-                    viewHolder.itemView.setBackgroundColor(
-                        this@FontsetEditorActivity.styledColor(android.R.attr.colorControlHighlight)
-                    )
-                }
-            }
-
-            override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
-                super.clearView(recyclerView, viewHolder)
-                // 恢复外观
-                viewHolder.itemView.alpha = 1.0f
-                viewHolder.itemView.translationZ = 0f
-                viewHolder.itemView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            }
-
-            // 启用长按拖拽
-            override fun isLongPressDragEnabled(): Boolean = true
-        })
-        itemTouchHelper.attachToRecyclerView(recycler)
-
-        AlertDialog.Builder(this)
-            .setTitle(entry.titleRes)
-            .setView(recycler)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                selectedFonts[entry.key] = selectedOrder.toMutableList()
-                updateSaveButtonState()
-                refreshRows()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun openFontSizeEditor(entry: FontEntry) {
-        val currentSize = selectedFontSizes[entry.key] ?: entry.defaultFontSize
-        val minSize = 8f
-        val maxSize = 72f
-        
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(8))
-        }
-        
-        val seekBar = android.widget.SeekBar(this).apply {
-            max = (maxSize - minSize).toInt()
-            progress = (currentSize - minSize).toInt().coerceIn(0, max)
-            setPadding(0, dp(16), 0, dp(8))
-        }
-        
-        val sizeDisplay = TextView(this).apply {
-            textSize = 24f
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(8))
-            text = getString(R.string.font_size_value, currentSize.toInt())
-        }
-        
-        val previewText = TextView(this).apply {
-            text = entry.sample
-            textSize = currentSize
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(16), 0, dp(8))
-            typeface = buildTypeface(selectedFonts[entry.key].orEmpty())
-        }
-        
-        val hint = TextView(this).apply {
-            text = getString(R.string.font_size_editor_hint, minSize.toInt(), maxSize.toInt())
-            textSize = 12f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
-        }
-        
-        container.addView(seekBar)
-        container.addView(sizeDisplay)
-        container.addView(previewText)
-        container.addView(hint)
-        
-        seekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                val newSize = minSize + progress
-                sizeDisplay.text = getString(R.string.font_size_value, newSize.toInt())
-                previewText.textSize = newSize
-            }
-            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
-        })
-        
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.font_size_editor_title, getString(entry.titleRes)))
-            .setView(container)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val newSize = minSize + seekBar.progress
-                selectedFontSizes[entry.key] = newSize.coerceIn(minSize, maxSize)
-                updateSaveButtonState()
-                refreshRows()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setNeutralButton(R.string.reset) { _, _ ->
-                selectedFontSizes[entry.key] = entry.defaultFontSize
-                updateSaveButtonState()
-                refreshRows()
-            }
-            .show()
     }
 
     private fun saveFontset() {
@@ -585,7 +341,7 @@ class FontsetEditorActivity : AppCompatActivity() {
                 toast(getString(R.string.fontset_saved_at))
                 initialFonts = selectedFonts.mapValues { it.value.toList() }
                 initialSizes = selectedFontSizes.toMap()
-                saveMenuItem?.isEnabled = false
+                revision++
             }.onFailure { e ->
                 val errorMsg = when (e) {
                     is java.io.IOException -> getString(R.string.fontset_save_failed_io_error)
@@ -616,9 +372,5 @@ class FontsetEditorActivity : AppCompatActivity() {
                 Typeface.createFromFile(files.first())
             }
         }.getOrNull()
-    }
-
-    companion object {
-        private const val MENU_SAVE_ID = 1001
     }
 }

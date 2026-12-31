@@ -47,66 +47,30 @@ import splitties.views.dsl.core.wrapContent
 import kotlinx.serialization.json.*
 import java.io.File
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 class PopupEditorActivity : AppCompatActivity() {
-
-    private val toolbar by lazy {
-        Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-        }
-    }
-
-    private val recyclerView by lazy {
-        RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@PopupEditorActivity)
-            isNestedScrollingEnabled = false
-        }
-    }
-
-    private val addRowButton by lazy {
-        TextView(this).apply {
-            text = getString(R.string.popup_editor_add_mapping)
-            textSize = 16f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(styledColor(android.R.attr.textColorPrimary))
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            setBackgroundColor(styledColor(android.R.attr.colorButtonNormal))
-        }
-    }
-
-    private val usageHint by lazy {
-        TextView(this).apply {
-            text = getString(R.string.popup_editor_hint)
-            textSize = 12f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-            setPadding(0, 0, 0, dp(12))
-        }
-    }
-
-    private val mainContainer by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(16)
-            setPadding(pad, pad, pad, pad)
-            addView(addRowButton)
-            addView(usageHint)
-            addView(recyclerView)
-        }
-    }
-
-    private val ui by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(
-                toolbar,
-                LinearLayout.LayoutParams(matchParent, wrapContent)
-            )
-            addView(
-                mainContainer,
-                LinearLayout.LayoutParams(matchParent, 0).apply { weight = 1f }
-            )
-        }
-    }
 
     private val provider: ConfigProvider = ConfigProviders.provider
 
@@ -114,8 +78,8 @@ class PopupEditorActivity : AppCompatActivity() {
 
     private val entries: MutableMap<String, MutableList<String>> = linkedMapOf()
     private var originalEntries: Map<String, List<String>> = emptyMap()
-    private var saveMenuItem: MenuItem? = null
-    private var adapter: PopupAdapter? = null
+    private var revision by androidx.compose.runtime.mutableIntStateOf(0)
+    private val adapter: PopupAdapter = PopupAdapter()
     private val qrChunkCollector = QrChunkCollector()
 
     private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -139,58 +103,8 @@ class PopupEditorActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(ui)
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.setTitle(R.string.edit_popup_preset)
-
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
-        }
-        ViewCompat.requestApplyInsets(toolbar)
-
         loadState()
-        setupRecyclerView()
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        saveMenuItem = menu.add(Menu.NONE, MENU_SAVE_ID, Menu.NONE, "${getString(R.string.save)}")
-        saveMenuItem?.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-        menu.add(Menu.NONE, MENU_QR_EXPORT_ID, Menu.NONE, getString(R.string.text_keyboard_layout_qr_export))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_QR_IMPORT_SCAN_ID, Menu.NONE, getString(R.string.text_keyboard_layout_qr_import_scan))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_QR_IMPORT_IMAGE_ID, Menu.NONE, getString(R.string.text_keyboard_layout_qr_import_image))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        updateSaveButtonState()
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        android.R.id.home -> {
-            finish()
-            true
-        }
-        MENU_SAVE_ID -> {
-            savePopupPreset()
-            true
-        }
-        MENU_QR_EXPORT_ID -> {
-            exportPopupAsQrLongImage()
-            true
-        }
-        MENU_QR_IMPORT_SCAN_ID -> {
-            startCameraScanImport()
-            true
-        }
-        MENU_QR_IMPORT_IMAGE_ID -> {
-            pickImageLauncher.launch("image/*")
-            true
-        }
-        else -> super.onOptionsItemSelected(item)
+        setContent { Screen() }
     }
 
     private fun loadState() {
@@ -246,17 +160,6 @@ class PopupEditorActivity : AppCompatActivity() {
     }.onFailure { e ->
         android.util.Log.e("PopupEditor", "Failed to read default popup preset", e)
     }.getOrDefault(emptyMap())
-
-    private fun setupRecyclerView() {
-        adapter = PopupAdapter()
-        recyclerView.adapter = adapter
-        recyclerView.addItemDecoration(object : RecyclerView.ItemDecoration() {
-            override fun getItemOffsets(outRect: android.graphics.Rect, view: android.view.View, parent: RecyclerView, state: RecyclerView.State) {
-                outRect.bottom = dp(1)
-            }
-        })
-        addRowButton.setOnClickListener { openEditor(null) }
-    }
 
     private fun openEditor(originalKey: String?) {
         val currentKey = originalKey.orEmpty()
@@ -497,7 +400,7 @@ class PopupEditorActivity : AppCompatActivity() {
                 entries[newKey] = values
 
                 // 通知 adapter 数据变化
-                adapter?.let { adapter ->
+                adapter.let { adapter ->
                     if (positionChanged && oldPosition >= 0) {
                         // Key 改变：先删除旧位置，再插入新位置
                         adapter.notifyItemRemoved(oldPosition)
@@ -527,7 +430,7 @@ class PopupEditorActivity : AppCompatActivity() {
             .setMessage(getString(R.string.popup_editor_delete_confirm, key))
             .setPositiveButton(R.string.delete) { _, _ ->
                 entries.remove(key)
-                adapter?.notifyItemRemoved(position)
+                adapter.notifyItemRemoved(position)
                 updateSaveButtonState()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -687,7 +590,7 @@ class PopupEditorActivity : AppCompatActivity() {
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     entries.clear()
                     parsed.toSortedMap().forEach { (k, v) -> entries[k] = v.toMutableList() }
-                    adapter?.notifyDataSetChanged()
+                    adapter.notifyDataSetChanged()
                     updateSaveButtonState()
                     showToast(getString(R.string.text_keyboard_layout_qr_import_success))
                 }
@@ -721,138 +624,108 @@ class PopupEditorActivity : AppCompatActivity() {
     private fun hasChanges(): Boolean = normalizedEntries() != originalEntries
 
     private fun updateSaveButtonState() {
-        saveMenuItem?.let { menuItem ->
-            menuItem.isEnabled = hasChanges()
-            menuItem.title = getString(R.string.save)
-        }
+        revision++
     }
 
-    /**
-     * RecyclerView Adapter for popup entries
-     */
-    private inner class PopupAdapter : RecyclerView.Adapter<PopupAdapter.ViewHolder>() {
+    private inner class PopupAdapter {
+        fun notifyItemRemoved(i: Int) { revision++ }
+        fun notifyItemInserted(i: Int) { revision++ }
+        fun notifyItemChanged(i: Int) { revision++ }
+        fun notifyDataSetChanged() { revision++ }
+    }
 
-        private val sortedKeys: List<String>
-            get() = entries.keys.toList()
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val container = LinearLayout(this@PopupEditorActivity).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-            val rowLayout = LinearLayout(this@PopupEditorActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(8), 0, dp(8))
-            }
-            container.addView(rowLayout)
-            // 分隔线
-            val divider = View(this@PopupEditorActivity).apply {
-                setBackgroundColor(
-                    runCatching { styledColor(android.R.attr.colorControlNormal) }
-                        .getOrDefault(0x33000000)
-                )
-                alpha = 0.35f
-            }
-            container.addView(divider, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(1)
-            ))
-            return ViewHolder(container, rowLayout)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val key = sortedKeys[position]
-            val values = entries[key].orEmpty()
-
-            holder.bind(key, values)
-        }
-
-        override fun getItemCount(): Int = entries.size
-
-        inner class ViewHolder(
-            private val container: LinearLayout,
-            private val rowLayout: LinearLayout
-        ) : RecyclerView.ViewHolder(container) {
-
-            private val keyBadge: TextView
-            private val candidatesFlow: FlowLayout
-
-            init {
-                keyBadge = TextView(rowLayout.context).apply {
-                    textSize = 14f
-                    setTypeface(null, android.graphics.Typeface.BOLD)
-                    setPadding(dp(10), dp(5), dp(10), dp(5))
-                    gravity = android.view.Gravity.CENTER
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(styledColor(android.R.attr.colorPrimary))
-                        setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                        cornerRadius = dp(4).toFloat()
-                    }
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @androidx.compose.runtime.Composable
+    private fun Screen() {
+        val rev = revision
+        var menuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        val keys = androidx.compose.runtime.remember(rev) { entries.keys.toList() }
+        val dirty = androidx.compose.runtime.remember(rev) { hasChanges() }
+        SettingsScaffold(
+            title = androidx.compose.ui.res.stringResource(R.string.edit_popup_preset),
+            onBack = { finish() },
+            actions = {
+                TextButton(onClick = { savePopupPreset() }, enabled = dirty) {
+                    Text(androidx.compose.ui.res.stringResource(R.string.save))
                 }
-
-                candidatesFlow = FlowLayout(rowLayout.context).apply {
-                    setPadding(dp(8), 0, 0, 0)
-                }
-
-                // keyBadge 设置固定高度与候选词一致
-                rowLayout.addView(keyBadge, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    dp(40)
-                ).apply {
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    setMargins(0, dp(4), dp(8), dp(4))
-                })
-                rowLayout.addView(candidatesFlow, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    weight = 1f
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                })
-
-                rowLayout.setOnClickListener {
-                    val pos = bindingAdapterPosition
-                    if (pos != RecyclerView.NO_POSITION) {
-                        openEditor(sortedKeys[pos])
-                    }
-                }
-                rowLayout.setOnLongClickListener {
-                    val pos = bindingAdapterPosition
-                    if (pos != RecyclerView.NO_POSITION) {
-                        confirmDelete(sortedKeys[pos])
-                    }
-                    true
+                IconButton(onClick = { menuOpen = true }) { Text("⋮") }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(getString(R.string.text_keyboard_layout_qr_export)) },
+                        onClick = { menuOpen = false; exportPopupAsQrLongImage() })
+                    DropdownMenuItem(
+                        text = { Text(getString(R.string.text_keyboard_layout_qr_import_scan)) },
+                        onClick = { menuOpen = false; startCameraScanImport() })
+                    DropdownMenuItem(
+                        text = { Text(getString(R.string.text_keyboard_layout_qr_import_image)) },
+                        onClick = { menuOpen = false; pickImageLauncher.launch("image/*") })
                 }
             }
-
-            fun bind(key: String, values: List<String>) {
-                keyBadge.text = key
-                candidatesFlow.removeAllViews()
-                values.forEach { value ->
-                    val candidateChip = TextView(rowLayout.context).apply {
-                        text = value
-                        textSize = 14f
-                        setPadding(dp(10), dp(5), dp(10), dp(5))
-                        gravity = android.view.Gravity.CENTER
-                        background = android.graphics.drawable.GradientDrawable().apply {
-                            setColor(styledColor(android.R.attr.colorButtonNormal))
-                            setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                            cornerRadius = dp(4).toFloat()
-                        }
-                        // 设置固定高度确保所有候选词高度一致（dp(40) 能容纳特殊字符）
-                        layoutParams = ViewGroup.MarginLayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            dp(40)
-                        ).apply {
-                            setMargins(dp(4), dp(4), dp(4), dp(4))
+        ) { padding ->
+            LazyColumn(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(padding).fillMaxSize()
+            ) {
+                item {
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = { openEditor(null) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(androidx.compose.ui.res.stringResource(R.string.popup_editor_add_mapping)) }
+                    Text(
+                        androidx.compose.ui.res.stringResource(R.string.popup_editor_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+                items(keys.size, key = { keys[it] }) { index ->
+                    val key = keys[index]
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = { openEditor(key) },
+                                onLongClick = { confirmDelete(key) }
+                            )
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    key,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(start = 10.dp)
+                            ) {
+                                entries[key].orEmpty().forEach { v ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                    ) {
+                                        Text(
+                                            v,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                    candidatesFlow.addView(candidateChip)
                 }
             }
         }
     }
 
     companion object {
-        private const val MENU_SAVE_ID = 2001
-        private const val MENU_QR_EXPORT_ID = 2002
-        private const val MENU_QR_IMPORT_SCAN_ID = 2003
-        private const val MENU_QR_IMPORT_IMAGE_ID = 2004
     }
 }
