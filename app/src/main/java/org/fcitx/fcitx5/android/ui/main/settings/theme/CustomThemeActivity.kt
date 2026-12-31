@@ -103,6 +103,14 @@ import java.io.File
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -140,7 +148,7 @@ class CustomThemeActivity : AppCompatActivity() {
 
     private lateinit var previewUi: KeyboardPreviewUi
     private var previewScale = 1f
-    private val colorPreviewDrawables = mutableMapOf<String, GradientDrawable>()
+    private val colorValues = androidx.compose.runtime.mutableStateMapOf<String, Int>()
     private val colorEditItems = listOf(
         ThemeColorEditItem("Background", { t: Theme.Custom -> t.backgroundColor }, { t: Theme.Custom, c: Int -> t.copy(backgroundColor = c) }),
         ThemeColorEditItem("Bar", { t: Theme.Custom -> t.barColor }, { t: Theme.Custom, c: Int -> t.copy(barColor = c) }),
@@ -172,7 +180,7 @@ class CustomThemeActivity : AppCompatActivity() {
             if (result.color == null) {
                 if (item.name == "Water Ripple") {
                     theme = theme.copy(waterRippleColor = null)
-                    colorPreviewDrawables[item.name]?.setColor(computeWaterRippleColor(theme))
+                    colorValues[item.name] = computeWaterRippleColor(theme)
                     applyThemePreview(theme)
                     refreshSaveButtonState()
                 }
@@ -182,7 +190,7 @@ class CustomThemeActivity : AppCompatActivity() {
             val originalColor = item.getter(originalTheme)
             if (result.color == originalColor) return@registerForActivityResult
             theme = item.setter(originalTheme, result.color)
-            colorPreviewDrawables[item.name]?.setColor(result.color)
+            colorValues[item.name] = result.color
             applyThemePreview(theme)
             refreshSaveButtonState()
         }
@@ -325,7 +333,7 @@ class CustomThemeActivity : AppCompatActivity() {
 
     private fun updatePreviewScale() {
         if (!::previewUi.isInitialized) return
-        val contentHeight = ui.height
+        val contentHeight = contentHeightPx
         val currentHeight = previewUi.intrinsicHeight
         if (contentHeight <= 0 || currentHeight <= 0 || previewScale <= 0f) return
         val baseHeight = (currentHeight / previewScale).toInt().coerceAtLeast(1)
@@ -334,34 +342,6 @@ class CustomThemeActivity : AppCompatActivity() {
         if (kotlin.math.abs(newScale - previewScale) < 0.01f) return
         previewScale = newScale
         previewUi.setSizeScale(previewScale)
-    }
-
-    private var layoutChangeJob: android.view.Choreographer.FrameCallback? = null
-    private fun registerLayoutChangeObserver() {
-        val observer = object : android.view.Choreographer.FrameCallback {
-            private var lastWidth = 0
-            private var lastHeight = 0
-            
-            override fun doFrame(frameTimeNanos: Long) {
-                val w = ui.width
-                val h = ui.height
-                if (w != lastWidth || h != lastHeight) {
-                    lastWidth = w
-                    lastHeight = h
-                    updatePreviewScale()
-                }
-                android.view.Choreographer.getInstance().postFrameCallback(this)
-            }
-        }
-        layoutChangeJob = observer
-        android.view.Choreographer.getInstance().postFrameCallback(observer)
-    }
-    
-    private fun unregisterLayoutChangeObserver() {
-        layoutChangeJob?.let {
-            android.view.Choreographer.getInstance().removeFrameCallback(it)
-        }
-        layoutChangeJob = null
     }
 
     private fun findInlineEditorIndex(parent: ViewGroup): Int {
@@ -601,47 +581,6 @@ class CustomThemeActivity : AppCompatActivity() {
         return editorView
     }
 
-    private val variantLabel by lazy {
-        createTextView(R.string.dark_keys, ripple = true)
-    }
-    private val variantSwitch by lazy {
-        switch {
-            // Use dark keys by default
-            isChecked = false
-        }
-    }
-
-    private val brightnessLabel by lazy {
-        createTextView(R.string.brightness)
-    }
-    private val brightnessValue by lazy {
-        createTextView()
-    }
-    private val brightnessSeekBar by lazy {
-        seekBar {
-            max = 100
-        }
-    }
-
-    private val blurRadiusLabel by lazy {
-        createTextView(R.string.background_blur_radius)
-    }
-    private val blurRadiusValue by lazy {
-        createTextView()
-    }
-    private val blurRadiusSeekBar by lazy {
-        seekBar {
-            max = 25 // Max blur radius
-        }
-    }
-
-    private val cropLabel by lazy {
-        createTextView(R.string.recrop_image, ripple = true)
-    }
-    private val chooseImageLabel by lazy {
-        createTextView(R.string.add_background_image, ripple = true)
-    }
-
     private val supplementPreview by lazy {
         verticalLayout {
             val padH = dp(30)
@@ -711,190 +650,276 @@ class CustomThemeActivity : AppCompatActivity() {
         }
     }
 
-    private val scrollView by lazy {
-        val lineHeight = dp(48)
-        val itemMargin = dp(30)
-        // colorsContainer will hold editable color rows for Theme fields
-        val colorsContainer = verticalLayout {
-            val lineHeight = dp(48)
-            var inlinePreviewDirty = false
+    // ---------------- Compose controls ----------------
+    private var hasBackground by androidx.compose.runtime.mutableStateOf(false)
+    private var cropVisible by androidx.compose.runtime.mutableStateOf(false)
+    private var brightness by androidx.compose.runtime.mutableIntStateOf(70)
+    private var blur by androidx.compose.runtime.mutableIntStateOf(0)
+    private var darkKeys by androidx.compose.runtime.mutableStateOf(false)
+    private var expandedColor by androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var inlinePreviewDirty = false
+    private var contentHeightPx = 0
 
-            for (item in colorEditItems) {
-                val label = createTextView(null, ripple = true).apply {
-                    text = item.name
-                }
-                val preview = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(4f)
-                    setSize(dp(28), dp(28))
-                    setColor(item.getter(theme))
-                }
-                colorPreviewDrawables[item.name] = preview
-                label.setCompoundDrawablesWithIntrinsicBounds(null, null, preview, null)
-                label.compoundDrawablePadding = dp(12)
-                label.setOnClickListener {
-                    val displayedColor = preview.previewColorOrNull() ?: item.getter(theme)
-                    if (DeviceUtil.isHMOS) {
-                        colorEditorLauncher.launch(
-                            ThemeColorEditorActivity.EditorInput(
-                                fieldName = item.name,
-                                titleRes = R.string.edit_color,
-                                initialColor = displayedColor,
-                                allowClear = item.name == "Water Ripple"
-                            )
-                        )
-                        return@setOnClickListener
-                    }
-                    val parent = label.parent as ViewGroup
-                    var insertIndex = parent.indexOfChild(label) + 1
-                    val existingEditorIndex = findInlineEditorIndex(parent)
-                    if (existingEditorIndex >= 0) {
-                        if (existingEditorIndex == insertIndex) {
-                            parent.removeViewAt(existingEditorIndex)
-                            if (inlinePreviewDirty) {
-                                applyThemePreview(theme)
-                                inlinePreviewDirty = false
-                            }
-                            return@setOnClickListener
-                        }
-                        parent.removeViewAt(existingEditorIndex)
-                        if (inlinePreviewDirty) {
-                            applyThemePreview(theme)
-                            inlinePreviewDirty = false
-                        }
-                        insertIndex = parent.indexOfChild(label) + 1
-                    }
-
-                    val originalTheme = theme
-                    val originalColor = displayedColor
-                    val editor = createInlineColorEditor(
-                        initialColor = originalColor,
-                        allowClear = item.name == "Water Ripple",
-                        onPreview = { c ->
-                            val changed = c != originalColor
-                            if (changed) {
-                                inlinePreviewDirty = true
-                                val tmpTheme = item.setter(originalTheme, c)
-                                applyThemePreview(tmpTheme, currentBackgroundDrawable(originalTheme))
-                            } else if (inlinePreviewDirty) {
-                                inlinePreviewDirty = false
-                                applyThemePreview(theme)
-                            }
-                        },
-                        onConfirm = { c ->
-                            if (c != originalColor) {
-                                theme = item.setter(originalTheme, c)
-                                preview.setColor(c)
-                                applyThemePreview(theme)
-                                refreshSaveButtonState()
-                            }
-                            inlinePreviewDirty = false
-                        },
-                        onClear = {
-                            theme = theme.copy(waterRippleColor = null)
-                            preview.setColor(computeWaterRippleColor(theme))
-                            applyThemePreview(theme)
-                            refreshSaveButtonState()
-                            inlinePreviewDirty = false
-                        },
-                        onCancel = {
-                            if (inlinePreviewDirty) {
-                                applyThemePreview(theme)
-                                inlinePreviewDirty = false
-                            }
-                        }
-                    )
-                    parent.addView(editor, insertIndex)
-                }
-                add(label, android.widget.LinearLayout.LayoutParams(matchParent, lineHeight))
-            }
-        }
-
-        constraintLayout {
-            bottomPadding = dp(24)
-            add(chooseImageLabel, lParams(matchConstraints, lineHeight) {
-                topOfParent()
-                centerHorizontally(itemMargin)
-                above(cropLabel)
-            })
-            add(cropLabel, lParams(matchConstraints, lineHeight) {
-                below(chooseImageLabel)
-                centerHorizontally(itemMargin)
-                above(variantLabel)
-            })
-            add(variantLabel, lParams(matchConstraints, lineHeight) {
-                below(cropLabel)
-                startOfParent(itemMargin)
-                before(variantSwitch)
-                above(brightnessLabel)
-            })
-            add(variantSwitch, lParams(wrapContent, lineHeight) {
-                topToTopOf(variantLabel)
-                endOfParent(itemMargin)
-            })
-            add(brightnessLabel, lParams(matchConstraints, lineHeight) {
-                below(variantLabel)
-                startOfParent(itemMargin)
-                before(brightnessValue)
-                above(brightnessSeekBar)
-            })
-            add(brightnessValue, lParams(wrapContent, lineHeight) {
-                topToTopOf(brightnessLabel)
-                endOfParent(itemMargin)
-            })
-            add(brightnessSeekBar, lParams(matchConstraints, wrapContent) {
-                below(brightnessLabel)
-                centerHorizontally(itemMargin)
-                above(blurRadiusLabel)
-            })
-            // Blur radius controls
-            add(blurRadiusLabel, lParams(matchConstraints, lineHeight) {
-                below(brightnessSeekBar)
-                startOfParent(itemMargin)
-                before(blurRadiusValue)
-                above(blurRadiusSeekBar)
-            })
-            add(blurRadiusValue, lParams(wrapContent, lineHeight) {
-                topToTopOf(blurRadiusLabel)
-                endOfParent(itemMargin)
-            })
-            add(blurRadiusSeekBar, lParams(matchConstraints, wrapContent) {
-                below(blurRadiusLabel)
-                centerHorizontally(itemMargin)
-                above(colorsContainer)
-            })
-            // add the colors container below brightness controls
-            add(colorsContainer, lParams(matchConstraints, wrapContent) {
-                below(blurRadiusSeekBar)
-                centerHorizontally(itemMargin)
-                bottomOfParent()
-            })
-        }.wrapInScrollView {
-            isFillViewport = true
+    private val previewWrapper by lazy {
+        FrameLayout(this).also {
+            it.addView(previewUi.root, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = android.view.Gravity.CENTER })
         }
     }
 
-    private val ui by lazy {
-        constraintLayout {
-            // Wrapper to center the preview UI horizontally
-            val previewWrapper = FrameLayout(this@CustomThemeActivity)
-            add(previewWrapper, lParams(matchConstraints, wrapContent) {
-                topOfParent()
-                centerHorizontally()
-            })
-            previewWrapper.addView(previewUi.root, FrameLayout.LayoutParams(wrapContent, wrapContent).apply {
-                gravity = android.view.Gravity.CENTER
-            })
-            add(supplementPreview, lParams(matchConstraints, wrapContent) {
-                below(previewWrapper)
-                centerHorizontally()
-            })
-            add(scrollView, lParams {
-                below(supplementPreview)
-                centerHorizontally()
-                bottomOfParent()
-                topMargin = dp(8)
-            })
+    private fun onChooseImage() {
+        if (theme.backgroundImage == null) {
+            backgroundStates.launchCrop(
+                previewUi.intrinsicWidth.coerceAtLeast(1),
+                previewUi.intrinsicHeight.coerceAtLeast(1),
+                pickNewSource = true
+            )
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.change_background_image)
+                .setItems(
+                    arrayOf(
+                        getString(R.string.change_background_image),
+                        getString(R.string.clear_background_image)
+                    )
+                ) { _, which ->
+                    when (which) {
+                        0 -> backgroundStates.launchCrop(
+                            previewUi.intrinsicWidth.coerceAtLeast(1),
+                            previewUi.intrinsicHeight.coerceAtLeast(1),
+                            pickNewSource = true
+                        )
+                        1 -> clearBackgroundImage()
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private fun onRecrop() {
+        if (theme.backgroundImage == null) return
+        backgroundStates.launchCrop(
+            previewUi.intrinsicWidth.coerceAtLeast(1),
+            previewUi.intrinsicHeight.coerceAtLeast(1),
+            pickNewSource = false
+        )
+    }
+
+    private fun closeColorEditor() {
+        if (inlinePreviewDirty) {
+            applyThemePreview(theme)
+            inlinePreviewDirty = false
+        }
+        expandedColor = null
+    }
+
+    private fun onColorRowClick(item: ThemeColorEditItem) {
+        val displayedColor = colorValues[item.name] ?: item.getter(theme)
+        if (DeviceUtil.isHMOS) {
+            colorEditorLauncher.launch(
+                ThemeColorEditorActivity.EditorInput(
+                    fieldName = item.name,
+                    titleRes = R.string.edit_color,
+                    initialColor = displayedColor,
+                    allowClear = item.name == "Water Ripple"
+                )
+            )
+            return
+        }
+        if (expandedColor == item.name) {
+            closeColorEditor()
+            return
+        }
+        closeColorEditor()
+        expandedColor = item.name
+    }
+
+    private fun buildInlineEditor(item: ThemeColorEditItem): View {
+        val originalTheme = theme
+        val originalColor = colorValues[item.name] ?: item.getter(theme)
+        return createInlineColorEditor(
+            initialColor = originalColor,
+            allowClear = item.name == "Water Ripple",
+            onPreview = { c ->
+                val changed = c != originalColor
+                if (changed) {
+                    inlinePreviewDirty = true
+                    val tmpTheme = item.setter(originalTheme, c)
+                    applyThemePreview(tmpTheme, currentBackgroundDrawable(originalTheme))
+                } else if (inlinePreviewDirty) {
+                    inlinePreviewDirty = false
+                    applyThemePreview(theme)
+                }
+            },
+            onConfirm = { c ->
+                if (c != originalColor) {
+                    theme = item.setter(originalTheme, c)
+                    colorValues[item.name] = c
+                    applyThemePreview(theme)
+                    refreshSaveButtonState()
+                }
+                inlinePreviewDirty = false
+                expandedColor = null
+            },
+            onClear = {
+                theme = theme.copy(waterRippleColor = null)
+                colorValues[item.name] = computeWaterRippleColor(theme)
+                applyThemePreview(theme)
+                refreshSaveButtonState()
+                inlinePreviewDirty = false
+                expandedColor = null
+            },
+            onCancel = {
+                if (inlinePreviewDirty) {
+                    applyThemePreview(theme)
+                    inlinePreviewDirty = false
+                }
+                expandedColor = null
+            }
+        )
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ThemeScreenContent(padding: androidx.compose.foundation.layout.PaddingValues) {
+        androidx.compose.foundation.layout.Column(
+            Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .onSizeChanged { size ->
+                    contentHeightPx = size.height
+                    updatePreviewScale()
+                }
+        ) {
+            AndroidView(
+                factory = { previewWrapper },
+                modifier = Modifier.fillMaxWidth()
+            )
+            AndroidView(
+                factory = { supplementPreview },
+                modifier = Modifier.fillMaxWidth()
+            )
+            androidx.compose.foundation.layout.Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 8.dp, bottom = 24.dp)
+            ) {
+                ThemeControls()
+            }
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ClickRow(text: String, onClick: () -> Unit, trailing: @androidx.compose.runtime.Composable () -> Unit = {}) {
+        androidx.compose.foundation.layout.Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onClick),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.Text(text, modifier = Modifier.weight(1f))
+            trailing()
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ThemeControls() {
+        val stringRes = androidx.compose.ui.res.stringResource(
+            if (hasBackground) R.string.change_background_image else R.string.add_background_image
+        )
+        ClickRow(stringRes, onClick = { onChooseImage() })
+        if (hasBackground) {
+            if (cropVisible) {
+                ClickRow(
+                    androidx.compose.ui.res.stringResource(R.string.recrop_image),
+                    onClick = { onRecrop() }
+                )
+            }
+            ClickRow(
+                androidx.compose.ui.res.stringResource(R.string.dark_keys),
+                onClick = {
+                    darkKeys = !darkKeys
+                    whenHasBackground { background -> setKeyVariant(background, darkKeys = darkKeys) }
+                },
+                trailing = {
+                    androidx.compose.material3.Switch(
+                        checked = darkKeys,
+                        onCheckedChange = {
+                            darkKeys = it
+                            whenHasBackground { background -> setKeyVariant(background, darkKeys = it) }
+                        }
+                    )
+                }
+            )
+            ClickRow(
+                androidx.compose.ui.res.stringResource(R.string.brightness),
+                onClick = {},
+                trailing = { androidx.compose.material3.Text("$brightness%") }
+            )
+            androidx.compose.material3.Slider(
+                value = brightness.toFloat(),
+                onValueChange = {
+                    val v = it.toInt()
+                    if (v != brightness) {
+                        brightness = v
+                        if (theme.backgroundImage != null) {
+                            backgroundStates.updateState()
+                            refreshSaveButtonState()
+                        }
+                    }
+                },
+                valueRange = 0f..100f
+            )
+            ClickRow(
+                androidx.compose.ui.res.stringResource(R.string.background_blur_radius),
+                onClick = {},
+                trailing = {
+                    androidx.compose.material3.Text(
+                        if (blur == 0) androidx.compose.ui.res.stringResource(R.string.no_blur) else "$blur"
+                    )
+                }
+            )
+            androidx.compose.material3.Slider(
+                value = blur.toFloat(),
+                onValueChange = {
+                    val v = it.toInt()
+                    if (v != blur) {
+                        blur = v
+                        if (theme.backgroundImage != null) {
+                            backgroundStates.updateState()
+                            refreshSaveButtonState()
+                        }
+                    }
+                },
+                valueRange = 0f..25f
+            )
+        }
+        for (item in colorEditItems) {
+            androidx.compose.runtime.key(item.name) {
+                val color = colorValues[item.name] ?: item.getter(theme)
+                ClickRow(
+                    item.name,
+                    onClick = { onColorRowClick(item) },
+                    trailing = {
+                        androidx.compose.foundation.layout.Box(
+                            Modifier
+                                .size(28.dp)
+                                .background(androidx.compose.ui.graphics.Color(color), androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                        )
+                    }
+                )
+                if (expandedColor == item.name) {
+                    AndroidView(
+                        factory = { buildInlineEditor(item) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 
@@ -904,7 +929,6 @@ class CustomThemeActivity : AppCompatActivity() {
     private lateinit var initialThemeSnapshot: Theme.Custom
     private var originalThemeName: String? = null
     private var backgroundControlsBound = false
-    private var suppressVariantSwitchCallback = false
     private var saveEnabled by androidx.compose.runtime.mutableStateOf(false)
     private var titleState by androidx.compose.runtime.mutableStateOf("")
 
@@ -912,8 +936,8 @@ class CustomThemeActivity : AppCompatActivity() {
         val bg = theme.backgroundImage ?: return theme
         return theme.copy(
             backgroundImage = bg.copy(
-                brightness = brightnessSeekBar.progress,
-                blurRadius = blurRadiusSeekBar.progress.toFloat(),
+                brightness = brightness,
+                blurRadius = blur.toFloat(),
                 cropRect = backgroundStates.cropRect,
                 cropRotation = backgroundStates.cropRotation
             )
@@ -967,7 +991,7 @@ class CustomThemeActivity : AppCompatActivity() {
             theme.name,
             background.croppedFilePath,
             background.srcFilePath,
-            brightnessSeekBar.progress,
+            brightness,
             background.cropRect,
             background.cropRotation
         )
@@ -995,23 +1019,9 @@ class CustomThemeActivity : AppCompatActivity() {
         return file
     }
 
-    private fun updateBlurRadiusLabel(progress: Int) {
-        blurRadiusValue.text = if (progress == 0) getString(R.string.no_blur) else "$progress"
-    }
-
     private fun updateBackgroundEditorVisibility() {
-        val hasBackground = theme.backgroundImage != null
-        chooseImageLabel.setText(
-            if (hasBackground) R.string.change_background_image else R.string.add_background_image
-        )
-        val visibility = if (hasBackground) View.VISIBLE else View.GONE
-        cropLabel.visibility = visibility
-        variantLabel.visibility = visibility
-        variantSwitch.visibility = visibility
-        brightnessLabel.visibility = visibility
-        blurRadiusLabel.visibility = visibility
-        brightnessSeekBar.visibility = visibility
-        blurRadiusSeekBar.visibility = visibility
+        hasBackground = theme.backgroundImage != null
+        cropVisible = hasBackground
     }
 
     private fun ensureBackgroundStorageFiles() {
@@ -1057,86 +1067,16 @@ class CustomThemeActivity : AppCompatActivity() {
                                 blurRadius = 10f
                             )
                         )
-                        brightnessSeekBar.progress = 70
-                        blurRadiusSeekBar.progress = 10
-                        suppressVariantSwitchCallback = true
-                        variantSwitch.isChecked = !theme.isDark
-                        suppressVariantSwitchCallback = false
+                        brightness = 70
+                        blur = 10
+                        darkKeys = !theme.isDark
                     }
                     updateBackgroundEditorVisibility()
-                    updateBlurRadiusLabel(blurRadiusSeekBar.progress)
                     backgroundStates.updateState()
                     refreshSaveButtonState()
                 }
             }
         }
-        chooseImageLabel.setOnClickListener {
-            if (theme.backgroundImage == null) {
-                backgroundStates.launchCrop(
-                    previewUi.intrinsicWidth.coerceAtLeast(1),
-                    previewUi.intrinsicHeight.coerceAtLeast(1),
-                    pickNewSource = true
-                )
-            } else {
-                AlertDialog.Builder(this@CustomThemeActivity)
-                    .setTitle(R.string.change_background_image)
-                    .setItems(
-                        arrayOf(
-                            getString(R.string.change_background_image),
-                            getString(R.string.clear_background_image)
-                        )
-                    ) { _, which ->
-                        when (which) {
-                            0 -> backgroundStates.launchCrop(
-                                previewUi.intrinsicWidth.coerceAtLeast(1),
-                                previewUi.intrinsicHeight.coerceAtLeast(1),
-                                pickNewSource = true
-                            )
-                            1 -> clearBackgroundImage()
-                        }
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
-        }
-        cropLabel.setOnClickListener {
-            if (theme.backgroundImage == null) return@setOnClickListener
-            backgroundStates.launchCrop(
-                previewUi.intrinsicWidth.coerceAtLeast(1),
-                previewUi.intrinsicHeight.coerceAtLeast(1),
-                pickNewSource = false
-            )
-        }
-        variantLabel.setOnClickListener {
-            variantSwitch.isChecked = !variantSwitch.isChecked
-        }
-        variantSwitch.setOnCheckedChangeListener { _, isChecked ->
-            if (suppressVariantSwitchCallback) return@setOnCheckedChangeListener
-            whenHasBackground { background ->
-                setKeyVariant(background, darkKeys = isChecked)
-            }
-        }
-        brightnessSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onStartTrackingTouch(bar: SeekBar) {}
-            override fun onStopTrackingTouch(bar: SeekBar) {}
-            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser && theme.backgroundImage != null) {
-                    backgroundStates.updateState()
-                    refreshSaveButtonState()
-                }
-            }
-        })
-        blurRadiusSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onStartTrackingTouch(bar: SeekBar) {}
-            override fun onStopTrackingTouch(bar: SeekBar) {}
-            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                updateBlurRadiusLabel(progress)
-                if (fromUser && theme.backgroundImage != null) {
-                    backgroundStates.updateState()
-                    refreshSaveButtonState()
-                }
-            }
-        })
     }
 
     private fun clearBackgroundImage() {
@@ -1182,7 +1122,8 @@ class CustomThemeActivity : AppCompatActivity() {
         }
         previewUi = KeyboardPreviewUi(this, theme)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        ui.hashCode() // build the view tree eagerly (setContentView used to do this)
+        supplementPreview.hashCode() // build the preview views eagerly (lateinit preview TextViews)
+        colorEditItems.forEach { colorValues[it.name] = it.getter(theme) }
         titleState = toThemeLabel(theme.name)
         setContent {
             SettingsScaffold(
@@ -1202,24 +1143,20 @@ class CustomThemeActivity : AppCompatActivity() {
                     }
                 }
             ) { padding ->
-                AndroidView(factory = { ui }, modifier = Modifier.padding(padding).fillMaxSize())
+                ThemeScreenContent(padding)
             }
         }
         bindBackgroundControls()
-        registerLayoutChangeObserver()
         applyThemePreview(theme)
         whenHasBackground { background ->
-            brightnessSeekBar.progress = background.brightness
-            blurRadiusSeekBar.progress = background.blurRadius.toInt()
-            suppressVariantSwitchCallback = true
-            variantSwitch.isChecked = !theme.isDark
-            suppressVariantSwitchCallback = false
-            updateBlurRadiusLabel(blurRadiusSeekBar.progress)
+            brightness = background.brightness
+            blur = background.blurRadius.toInt()
+            darkKeys = !theme.isDark
         }
         updateBackgroundEditorVisibility()
 
         if (newCreated) {
-            cropLabel.visibility = View.GONE
+            cropVisible = false
             previewUi.onSizeMeasured = { w, h ->
                 backgroundStates.launchCrop(w, h, pickNewSource = true)
             }
@@ -1257,10 +1194,9 @@ class CustomThemeActivity : AppCompatActivity() {
 
     @SuppressLint("SetTextI18n")
     private fun BackgroundStates.updateState() {
-        val progress = brightnessSeekBar.progress
-        brightnessValue.text = "$progress%"
+        val progress = brightness
         filteredDrawable.colorFilter = DarkenColorFilter(100 - progress)
-        val blurRadius = blurRadiusSeekBar.progress.toFloat()
+        val blurRadius = blur.toFloat()
         previewUi.setBackgroundWithBlur(filteredDrawable, croppedBitmap, blurRadius, progress)
     }
 
@@ -1344,8 +1280,8 @@ class CustomThemeActivity : AppCompatActivity() {
                 whenHasBackground {
                     outputTheme = outputTheme.copy(
                         backgroundImage = it.copy(
-                            brightness = brightnessSeekBar.progress,
-                            blurRadius = blurRadiusSeekBar.progress.toFloat(),
+                            brightness = brightness,
+                            blurRadius = blur.toFloat(),
                             cropRect = cropRect,
                             cropRotation = cropRotation
                         )
@@ -1399,7 +1335,6 @@ class CustomThemeActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        unregisterLayoutChangeObserver()
         super.onDestroy()
     }
 
