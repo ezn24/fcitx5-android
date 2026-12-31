@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.data.keyboard
 
 import android.os.Build
+import android.util.AtomicFile
 import org.fcitx.fcitx5.android.utils.appContext
 import java.io.File
 import java.io.InputStream
@@ -91,6 +92,19 @@ object EnglishWordManager {
     private val phrasePredictionsFile = File(dataDir, "phrase_predictions.txt")
     private val learnedPhrasePredictionsFile = File(dataDir, "learned_phrase_predictions.txt")
 
+    /** A crash or kill in the middle of a save must not leave a truncated list behind. */
+    private fun writeAtomically(file: File, text: String) {
+        val atomic = AtomicFile(file)
+        val output = atomic.startWrite()
+        try {
+            output.write(text.toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(output)
+        } catch (e: Exception) {
+            atomic.failWrite(output)
+            throw e
+        }
+    }
+
     fun loadUserWords(): List<String> {
         if (!userWordsFile.exists()) return emptyList()
         return userWordsFile.readLines()
@@ -101,7 +115,7 @@ object EnglishWordManager {
 
     fun saveUserWords(words: List<String>) {
         dataDir.mkdirs()
-        userWordsFile.writeText(
+        writeAtomically(userWordsFile,
             words.map { normalizeWord(it) }
                 .filter { it.isNotEmpty() }
                 .distinct()
@@ -117,7 +131,7 @@ object EnglishWordManager {
 
     fun saveCustomPhrases(entries: List<EnglishCustomPhrase>) {
         dataDir.mkdirs()
-        customPhrasesFile.writeText(
+        writeAtomically(customPhrasesFile,
             entries.asSequence()
                 .mapNotNull {
                     val key = normalizeKey(it.key)
@@ -141,7 +155,7 @@ object EnglishWordManager {
 
     fun saveCustomPhrasePredictions(entries: List<EnglishCustomPhrasePrediction>) {
         dataDir.mkdirs()
-        customPhrasePredictionsFile.writeText(
+        writeAtomically(customPhrasePredictionsFile,
             entries.asSequence()
                 .mapNotNull {
                     val phrase = normalizePredictionPhrase(it.phrase)
@@ -240,7 +254,7 @@ object EnglishWordManager {
         }
         if (imported.isEmpty()) return 0
         val target = File(dictionariesDir, dictionaryFileName(fileName).ifBlank { "dictionary.txt" })
-        target.writeText(imported.distinct().joinToString("\n"))
+        writeAtomically(target, imported.distinct().joinToString("\n"))
         return imported.size
     }
 
@@ -264,7 +278,7 @@ object EnglishWordManager {
         }
         if (imported.isEmpty()) return 0
         val target = File(phraseBooksDir, dictionaryFileName(fileName).ifBlank { "phrasebook.txt" })
-        target.writeText(imported.distinct().joinToString("\n"))
+        writeAtomically(target, imported.distinct().joinToString("\n"))
         return imported.size
     }
 

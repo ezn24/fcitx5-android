@@ -14,6 +14,8 @@
 #include <fcitx/action.h>
 #include <chrono>
 #include <filesystem>
+#include <future>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -122,7 +124,8 @@ public:
 
 private:
     bool supportHint(const std::string &language);
-    void reloadUserWordsIfNeeded();
+    void reloadUserWordsIfNeeded(bool force = false);
+    void reloadEmojiKeywordsIfNeeded();
     void learnPhrasePrediction(InputContext *inputContext, const std::vector<std::string> &words);
     void addPhrasePredictionToCache(const std::string &prefix, const std::string &next, int score);
     void flushLearnedPhrasePredictions(bool force = false);
@@ -138,8 +141,10 @@ private:
     AndroidKeyboardEngineConfig config_;
     KeyList selectionKeys_;
     fcitx::SimpleAction wordHintAction_;
-    std::vector<std::string> userWords_;
-    std::optional<std::unordered_map<std::string, std::vector<std::string>>> englishEmojiKeywords_;
+    struct UserWord {
+        std::string word;
+        std::string lower;
+    };
     struct PhrasePrediction {
         std::string next;
         int score;
@@ -149,12 +154,33 @@ private:
         int order;
         std::string phrase;
     };
+    // Everything rebuilt from the data directory; produced on a worker thread.
+    struct UserData {
+        std::vector<UserWord> words;
+        std::vector<CustomPhrase> phrases;
+        std::unordered_map<std::string, std::vector<PhrasePrediction>> predictions;
+        std::unordered_map<std::string, std::unordered_map<std::string, int>> learned;
+        std::filesystem::file_time_type newest{};
+    };
+    static std::shared_ptr<UserData> loadUserData(
+            std::filesystem::path base,
+            std::vector<std::filesystem::path> systemPhraseFiles,
+            std::filesystem::file_time_type newest);
+
+    std::vector<UserWord> userWords_;
+    std::optional<std::unordered_map<std::string, std::vector<std::string>>> englishEmojiKeywords_;
     std::vector<CustomPhrase> customPhrases_;
     std::unordered_map<std::string, std::vector<PhrasePrediction>> phrasePredictions_;
     std::unordered_map<std::string, std::unordered_map<std::string, int>> learnedPhrasePredictionScores_;
     bool learnedPhrasePredictionsDirty_ = false;
     std::chrono::steady_clock::time_point learnedPhrasePredictionsLastChanged_{};
     std::filesystem::file_time_type userWordsLastModified_{};
+    std::chrono::steady_clock::time_point userDataLastChecked_{};
+    std::chrono::steady_clock::time_point emojiKeywordsLastChecked_{};
+    std::filesystem::file_time_type emojiKeywordsStamp_{};
+    std::future<std::shared_ptr<UserData>> pendingUserData_;
+    unsigned learnEpoch_ = 0;
+    unsigned pendingLearnEpoch_ = 0;
 
     FactoryFor<AndroidKeyboardEngineState> factory_{
             [](InputContext &) { return new AndroidKeyboardEngineState; }

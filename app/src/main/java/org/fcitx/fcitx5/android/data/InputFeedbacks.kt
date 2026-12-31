@@ -214,11 +214,18 @@ object InputFeedbacks {
         }
     }
 
+    // Effects without any readable system file are remembered, so key presses do not stat files.
+    private val systemSoundMissing = mutableSetOf<SoundEffect>()
+
     private fun systemSoundId(effect: SoundEffect): Int? {
         systemSoundIds[effect]?.let { return it }
+        if (effect in systemSoundMissing) return null
         val path = systemSoundPaths[effect]
             ?.firstOrNull { File(it).canRead() }
-            ?: return null
+        if (path == null) {
+            systemSoundMissing.add(effect)
+            return null
+        }
         return systemSoundPool.load(path, 1).takeIf { it != 0 }?.also {
             systemSoundIds[effect] = it
             systemSoundLoaded[it] = false

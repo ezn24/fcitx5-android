@@ -106,6 +106,9 @@ import splitties.bitflags.hasFlag
 import splitties.bitflags.minusFlag
 import splitties.bitflags.withFlag
 import splitties.dimensions.dp
+import kotlinx.coroutines.Dispatchers
+import org.fcitx.fcitx5.android.data.keyboard.EnglishEmojiTone
+import org.fcitx.fcitx5.android.input.popup.EmojiModifier
 import timber.log.Timber
 import kotlin.math.max
 
@@ -579,6 +582,16 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
     }
 
+    private val skinToneListener = ManagedPreference.OnChangeListener<EmojiModifier.SkinTone> { _, _ ->
+        syncEnglishEmojiTone()
+    }
+
+    private fun syncEnglishEmojiTone() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { EnglishEmojiTone.sync() }.onFailure { Timber.w(it, "Failed to sync English emoji tone") }
+        }
+    }
+
     override fun onCreate() {
         val startedAt = SystemClock.elapsedRealtime()
         android.util.Log.i("FcitxColdStart", "service.onCreate begin")
@@ -591,6 +604,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 handleFcitxEvent(it)
             }
         }
+        // English emoji candidates follow the default skin tone (see EnglishEmojiTone)
+        prefs.symbols.defaultEmojiSkinTone.registerOnChangeListener(skinToneListener)
+        syncEnglishEmojiTone()
         pkgNameCache = PackageNameCache(this)
         recreateInputViewPrefs.forEach {
             it.registerOnChangeListener(recreateInputViewListener)
@@ -869,6 +885,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 sendDownUpKeyEvents(keyCode)
             }
         }
+    }
+
+    internal fun commitContactSuggestion(name: String) {
+        if (emojiSearchInput != null || currentInputConnection == null) return
+        commitText(name)
+        postFcitxSessionJob(inputSessionGeneration) { reset() }
     }
 
     fun commitText(text: String, cursor: Int = -1) {
@@ -2017,6 +2039,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        inputView?.finishContactInput()
         discardEmojiSearchInput()
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         MainService.stopSyncService(this)
@@ -2073,6 +2096,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             it.unregisterOnChangeListener(recreateInputViewListener)
         }
         prefs.candidates.unregisterOnChangeListener(recreateCandidatesViewListener)
+        prefs.symbols.defaultEmojiSkinTone.unregisterOnChangeListener(skinToneListener)
         prefs.candidates.mode.unregisterOnChangeListener(onFloatingModeChangeListener)
         ThemeManager.removeOnChangedListener(onThemeChangeListener)
         runCatching { unregisterReceiver(voiceInputCommitReceiver) }

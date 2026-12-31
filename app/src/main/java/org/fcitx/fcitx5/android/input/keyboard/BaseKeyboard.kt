@@ -2304,8 +2304,10 @@ abstract class BaseKeyboard(
     /**
      * Check whether it is a function key (F1-F12)
      */
+    private val functionKeyRegex = Regex("^F(1[0-2]|[1-9])$")
+
     private fun isFunctionKey(code: String): Boolean {
-        return code.matches(Regex("^F(1[0-2]|[1-9])$"))
+        return functionKeyRegex.matches(code)
     }
 
     /**

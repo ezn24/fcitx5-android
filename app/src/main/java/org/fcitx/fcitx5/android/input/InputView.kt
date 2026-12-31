@@ -43,6 +43,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.view.updateLayoutParams
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlags
+import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.launchOnReady
@@ -2813,6 +2814,18 @@ class InputView(
         }
     }
 
+    private val contacts = ContactSuggestionBar(context, theme, blurUpdateScope, object : ContactSuggestionBar.Host {
+        override fun canShow() = !isPhysicalCandidateBarMode && isAttachedToWindow &&
+            windowManager.currentWindowOrNull() is KeyboardWindow
+
+        override fun currentImeName() = fcitx.runImmediately { inputMethodEntryCached }.uniqueName
+
+        override fun commit(name: String) = service.commitContactSuggestion(name)
+    })
+    private val contactRow get() = contacts.row
+
+    fun finishContactInput() = contacts.finishInput()
+
     val keyboardView: View
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
@@ -2838,6 +2851,7 @@ class InputView(
         // show KeyboardWindow by default
         windowManager.attachWindow(KeyboardWindow)
         windowManager.onWindowChanged = {
+            contacts.refresh()
             if (isPhysicalCandidateBarMode) {
                 syncPhysicalCandidateBarLayout()
             } else {
@@ -2882,6 +2896,11 @@ class InputView(
             add(kawaiiBar.view, lParams(matchParent, dp(KawaiiBarComponent.HEIGHT)) {
                 topOfParent()
                 centerHorizontally()
+            })
+            add(contactRow, lParams(0, dp(32)) {
+                below(kawaiiBar.view)
+                startToStart = windowManager.view.id
+                endToEnd = windowManager.view.id
             })
             add(leftPaddingSpace, lParams {
                 below(kawaiiBar.view)
@@ -3018,6 +3037,7 @@ class InputView(
         advancedPrefs.registerOnChangeListener(onKeyboardSizeChangeListener)
         candidatesPrefs.registerOnChangeListener(onCandidatePreferenceChangeListener)
         internalPrefs.registerOnChangeListener(onFloatingKeyboardIntentChangeListener)
+        contacts.attach()
         restoreFloatingAndOneHandState()
         updateFloatingState()
         updateFloatingHandlesVisibility()
@@ -3238,6 +3258,7 @@ class InputView(
 
     private fun updateKeyboardTopBarPosition() {
         val placeAtBottom = isPhysicalCandidateBarMode
+        if (placeAtBottom) contactRow.visibility = GONE
         if (placeAtBottom) {
             kawaiiBar.view.updateLayoutParams<LayoutParams> {
                 topToTop = unset
@@ -3272,7 +3293,7 @@ class InputView(
             }
             windowManager.view.updateLayoutParams<LayoutParams> {
                 topToTop = unset
-                topToBottom = kawaiiBar.view.id
+                topToBottom = contactRow.id
                 bottomToTop = bottomPaddingSpace.id
                 bottomToBottom = unset
             }
@@ -3302,6 +3323,12 @@ class InputView(
      * called when [InputView] is about to show, or restart
      */
     fun startInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean = false) {
+        contacts.startInput(
+            !capFlags.has(org.fcitx.fcitx5.android.core.CapabilityFlag.Password) &&
+                !capFlags.has(org.fcitx.fcitx5.android.core.CapabilityFlag.Sensitive) &&
+                !capFlags.has(org.fcitx.fcitx5.android.core.CapabilityFlag.NoSpellCheck) &&
+                info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+        )
         if (isAdjustingMode) {
             exitAdjustingMode()
         }
@@ -3340,14 +3367,17 @@ class InputView(
                 broadcaster.onPagedCandidateUpdate(it.data)
             }
             is FcitxEvent.ClientPreeditEvent -> {
+                contacts.onClientPreedit(it.data.strings.joinToString(""))
                 preeditEmptyState.updatePreeditEmptyState(clientPreedit = it.data)
                 broadcaster.onClientPreeditUpdate(it.data)
             }
             is FcitxEvent.InputPanelEvent -> {
+                contacts.onPanelPreedit(it.data.preedit.strings.joinToString(""))
                 preeditEmptyState.updatePreeditEmptyState(preedit = it.data.preedit)
                 broadcaster.onInputPanelUpdate(it.data)
             }
             is FcitxEvent.IMChangeEvent -> {
+                contacts.onImeChanged()
                 broadcaster.onImeUpdate(it.data)
             }
             is FcitxEvent.StatusAreaEvent -> {
@@ -3489,6 +3519,7 @@ class InputView(
         keyboardPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         candidatesPrefs.unregisterOnChangeListener(onCandidatePreferenceChangeListener)
         internalPrefs.unregisterOnChangeListener(onFloatingKeyboardIntentChangeListener)
+        contacts.release()
         ConfigProviders.removeButtonsLayoutListener(onButtonsLayoutChangeListener)
         ConfigProviders.removeIconChangeListener(onIconChangeListener)
         blurUpdateJob?.cancel()

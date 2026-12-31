@@ -33,6 +33,7 @@ constexpr size_t MaxLearnedPhrasePredictions = 5000;
 constexpr int LearnedPhrasePredictionIncrement = 1000;
 constexpr int MaxLearnedPhrasePredictionScore = 100000;
 constexpr auto LearnedPhrasePredictionFlushInterval = std::chrono::seconds(5);
+constexpr auto UserDataCheckInterval = std::chrono::seconds(2);
 
 std::string asciiLower(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
@@ -61,6 +62,10 @@ std::unordered_map<std::string, std::vector<std::string>> loadEnglishEmojiKeywor
     };
     // An empty customized file intentionally disables every built-in mapping.
     if (const char *home = std::getenv("FCITX_DATA_HOME")) {
+        // Copy of the dictionary with the preferred skin tone applied, written by the app.
+        if (read(std::filesystem::path(home) / "androidkeyboard/emoji_keywords_toned.tsv")) {
+            return result;
+        }
         if (read(std::filesystem::path(home) / "androidkeyboard/emoji_keywords.tsv")) {
             return result;
         }
@@ -352,7 +357,8 @@ std::vector<InputMethodEntry> AndroidKeyboardEngine::listInputMethods() {
 void AndroidKeyboardEngine::reloadConfig() {
     readAsIni(config_, ConfPath);
     userWordsLastModified_ = {};
-    reloadUserWordsIfNeeded();
+    englishEmojiKeywords_.reset();
+    reloadUserWordsIfNeeded(true);
     selectionKeys_.clear();
     const std::array<KeySym, 10> syms{
             FcitxKey_1, FcitxKey_2, FcitxKey_3, FcitxKey_4, FcitxKey_5,
@@ -475,6 +481,7 @@ void AndroidKeyboardEngine::learnPhrasePrediction(
         }
     }
 
+    learnEpoch_++;
     learnedPhrasePredictionsDirty_ = true;
     learnedPhrasePredictionsLastChanged_ = std::chrono::steady_clock::now();
     flushLearnedPhrasePredictions();
@@ -520,11 +527,26 @@ void AndroidKeyboardEngine::flushLearnedPhrasePredictions(bool force) {
     std::error_code ec;
     std::filesystem::create_directories(base, ec);
     const auto learnedFile = base / "learned_phrase_predictions.txt";
-    std::ofstream stream(learnedFile, std::ios::trunc);
-    for (const auto &[prefix, next, score]: flattened) {
-        stream << prefix << '\t' << next << '\t' << score << '\n';
+    // Write a temporary file and rename it, so being killed mid-write cannot truncate the data.
+    const auto tmpFile = base / "learned_phrase_predictions.txt.tmp";
+    bool written = false;
+    {
+        std::ofstream stream(tmpFile, std::ios::trunc);
+        for (const auto &[prefix, next, score]: flattened) {
+            stream << prefix << '\t' << next << '\t' << score << '\n';
+        }
+        stream.flush();
+        written = stream.good();
     }
-    stream.close();
+    if (!written) {
+        std::filesystem::remove(tmpFile, ec);
+        return;
+    }
+    std::filesystem::rename(tmpFile, learnedFile, ec);
+    if (ec) {
+        std::filesystem::remove(tmpFile, ec);
+        return;
+    }
     if (const auto modified = std::filesystem::last_write_time(learnedFile, ec); !ec) {
         userWordsLastModified_ = std::max(userWordsLastModified_, modified);
     }
@@ -611,6 +633,7 @@ void AndroidKeyboardEngine::updateCandidate(const InputMethodEntry &entry, Input
     int visibleCandidateCount = static_cast<int>(candidateList->totalSize());
     const std::vector<std::string> *emojiResults = nullptr;
     if (entry.languageCode() == "en" && userInput.size() >= 2) {
+        reloadEmojiKeywordsIfNeeded();
         if (!englishEmojiKeywords_) {
             englishEmojiKeywords_.emplace(loadEnglishEmojiKeywords());
         }
@@ -731,49 +754,99 @@ std::pair<std::string, size_t> AndroidKeyboardEngine::preeditWithCursor(InputCon
     return {state->buffer_.userInput(), state->buffer_.cursorByChar()};
 }
 
-void AndroidKeyboardEngine::reloadUserWordsIfNeeded() {
+void AndroidKeyboardEngine::reloadEmojiKeywordsIfNeeded() {
+    const auto now = std::chrono::steady_clock::now();
+    if (englishEmojiKeywords_ && emojiKeywordsLastChecked_ != std::chrono::steady_clock::time_point{} &&
+        now - emojiKeywordsLastChecked_ < UserDataCheckInterval) {
+        return;
+    }
+    emojiKeywordsLastChecked_ = now;
+    std::filesystem::file_time_type stamp{};
+    if (const char *home = std::getenv("FCITX_DATA_HOME")) {
+        for (const auto *name: {"androidkeyboard/emoji_keywords.tsv",
+                                "androidkeyboard/emoji_keywords_toned.tsv"}) {
+            std::error_code ec;
+            const auto path = std::filesystem::path(home) / name;
+            if (std::filesystem::is_regular_file(path, ec)) {
+                const auto modified = std::filesystem::last_write_time(path, ec);
+                if (!ec) {
+                    stamp = std::max(stamp, modified);
+                }
+            }
+        }
+    }
+    // Also covers deleting the customized file (stamp goes back to the default value).
+    if (stamp != emojiKeywordsStamp_) {
+        emojiKeywordsStamp_ = stamp;
+        englishEmojiKeywords_.reset();
+    }
+}
+
+void AndroidKeyboardEngine::reloadUserWordsIfNeeded(bool force) {
+    namespace fs = std::filesystem;
+    if (pendingUserData_.valid()) {
+        if (pendingUserData_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        std::shared_ptr<UserData> data;
+        try {
+            data = pendingUserData_.get();
+        } catch (...) {
+        }
+        if (data && learnEpoch_ == pendingLearnEpoch_) {
+            userWords_ = std::move(data->words);
+            customPhrases_ = std::move(data->phrases);
+            phrasePredictions_ = std::move(data->predictions);
+            learnedPhrasePredictionScores_ = std::move(data->learned);
+            learnedPhrasePredictionsDirty_ = false;
+            userWordsLastModified_ = data->newest;
+        } else {
+            // Something was learned while loading (or loading failed): drop the result and
+            // load again, so no learned phrase is lost.
+            userWordsLastModified_ = {};
+        }
+        force = true;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (!force && userDataLastChecked_ != std::chrono::steady_clock::time_point{} &&
+        now - userDataLastChecked_ < UserDataCheckInterval) {
+        return;
+    }
+    userDataLastChecked_ = now;
+
     const char *dataHome = std::getenv("FCITX_DATA_HOME");
     if (!dataHome) {
         return;
     }
-
-    namespace fs = std::filesystem;
     const fs::path base = fs::path(dataHome) / "androidkeyboard";
-    const fs::path userWordsFile = base / "user_words.txt";
-    const fs::path customPhrasesFile = base / "custom_phrases.txt";
-    const fs::path customPhrasePredictionsFile = base / "custom_phrase_predictions.txt";
-    const fs::path learnedPhrasePredictionsFile = base / "learned_phrase_predictions.txt";
-    const fs::path phrasePredictionsFile = base / "phrase_predictions.txt";
     const fs::path dictionariesDir = base / "dictionaries";
     const fs::path phraseBooksDir = base / "phrasebooks";
 
     fs::file_time_type newest{};
     auto considerModified = [&newest](const fs::path &path) {
         std::error_code ec;
-        if (fs::exists(path, ec) && fs::is_regular_file(path, ec)) {
-            newest = std::max(newest, fs::last_write_time(path, ec));
+        if (fs::is_regular_file(path, ec)) {
+            const auto modified = fs::last_write_time(path, ec);
+            if (!ec) {
+                newest = std::max(newest, modified);
+            }
         }
     };
-    considerModified(userWordsFile);
-    considerModified(customPhrasesFile);
-    considerModified(customPhrasePredictionsFile);
-    considerModified(learnedPhrasePredictionsFile);
-    considerModified(phrasePredictionsFile);
-    std::error_code ec;
-    if (fs::exists(dictionariesDir, ec) && fs::is_directory(dictionariesDir, ec)) {
-        for (const auto &entry: fs::directory_iterator(dictionariesDir, ec)) {
-            if (!entry.is_regular_file(ec) || entry.path().extension() != ".txt") {
-                continue;
-            }
-            considerModified(entry.path());
+    considerModified(base / "user_words.txt");
+    considerModified(base / "custom_phrases.txt");
+    considerModified(base / "custom_phrase_predictions.txt");
+    considerModified(base / "learned_phrase_predictions.txt");
+    considerModified(base / "phrase_predictions.txt");
+    for (const auto &directory: {dictionariesDir, phraseBooksDir}) {
+        std::error_code ec;
+        if (!fs::is_directory(directory, ec)) {
+            continue;
         }
-    }
-    if (fs::exists(phraseBooksDir, ec) && fs::is_directory(phraseBooksDir, ec)) {
-        for (const auto &entry: fs::directory_iterator(phraseBooksDir, ec)) {
-            if (!entry.is_regular_file(ec) || entry.path().extension() != ".txt") {
-                continue;
+        for (const auto &entry: fs::directory_iterator(directory, ec)) {
+            if (entry.is_regular_file(ec) && entry.path().extension() == ".txt") {
+                considerModified(entry.path());
             }
-            considerModified(entry.path());
         }
     }
     std::vector<fs::path> systemPhraseFiles;
@@ -793,17 +866,34 @@ void AndroidKeyboardEngine::reloadUserWordsIfNeeded() {
         return;
     }
     if (learnedPhrasePredictionsDirty_) {
+        // Make sure the file contains everything learned so far before it is read back.
         flushLearnedPhrasePredictions(true);
-        considerModified(learnedPhrasePredictionsFile);
+        considerModified(base / "learned_phrase_predictions.txt");
     }
+    pendingLearnEpoch_ = learnEpoch_;
+    pendingUserData_ = std::async(std::launch::async, &AndroidKeyboardEngine::loadUserData,
+                                  base, std::move(systemPhraseFiles), newest);
+}
 
-    std::vector<std::string> words;
-    std::vector<CustomPhrase> phrases;
+std::shared_ptr<AndroidKeyboardEngine::UserData> AndroidKeyboardEngine::loadUserData(
+        std::filesystem::path base,
+        std::vector<std::filesystem::path> systemPhraseFiles,
+        std::filesystem::file_time_type newest) {
+    namespace fs = std::filesystem;
+    auto data = std::make_shared<UserData>();
+    data->newest = newest;
+    std::error_code ec;
+    const fs::path userWordsFile = base / "user_words.txt";
+    const fs::path customPhrasesFile = base / "custom_phrases.txt";
+    const fs::path customPhrasePredictionsFile = base / "custom_phrase_predictions.txt";
+    const fs::path learnedPhrasePredictionsFile = base / "learned_phrase_predictions.txt";
+    const fs::path phrasePredictionsFile = base / "phrase_predictions.txt";
+    const fs::path dictionariesDir = base / "dictionaries";
+    const fs::path phraseBooksDir = base / "phrasebooks";
+
     std::unordered_map<std::string, std::unordered_map<std::string, int>> predictionScores;
-    learnedPhrasePredictionScores_.clear();
-    learnedPhrasePredictionsDirty_ = false;
     std::unordered_set<std::string> seen;
-    auto readWords = [&words, &seen](const fs::path &path) {
+    auto readWords = [&data, &seen](const fs::path &path) {
         std::ifstream stream(path);
         std::string line;
         while (std::getline(stream, line)) {
@@ -811,8 +901,9 @@ void AndroidKeyboardEngine::reloadUserWordsIfNeeded() {
             if (word.empty()) {
                 continue;
             }
-            if (seen.insert(asciiLower(word)).second) {
-                words.emplace_back(std::move(word));
+            auto lower = asciiLower(word);
+            if (seen.insert(lower).second) {
+                data->words.push_back({std::move(word), std::move(lower)});
             }
         }
     };
@@ -861,7 +952,7 @@ void AndroidKeyboardEngine::reloadUserWordsIfNeeded() {
             addPhrasePrediction(tokenizeEnglishWords(std::move(line)), baseScore);
         }
     };
-    auto readLearnedPhrasePredictions = [this, &predictionScores](const fs::path &path) {
+    auto readLearnedPhrasePredictions = [&data, &predictionScores](const fs::path &path) {
         std::ifstream stream(path);
         if (!stream) {
             return;
@@ -885,10 +976,23 @@ void AndroidKeyboardEngine::reloadUserWordsIfNeeded() {
             const auto prefix = joinWords(prefixWords, 0, prefixWords.size());
             const auto &next = nextWords.front();
             const auto normalizedScore = std::min(MaxLearnedPhrasePredictionScore, score);
-            learnedPhrasePredictionScores_[prefix][next] = normalizedScore;
+            data->learned[prefix][next] = normalizedScore;
             predictionScores[prefix][next] += normalizedScore;
         }
     };
+    auto listTextFiles = [&ec](const fs::path &directory) {
+        std::vector<fs::path> files;
+        if (fs::is_directory(directory, ec)) {
+            for (const auto &entry: fs::directory_iterator(directory, ec)) {
+                if (entry.is_regular_file(ec) && entry.path().extension() == ".txt") {
+                    files.emplace_back(entry.path());
+                }
+            }
+        }
+        std::sort(files.begin(), files.end());
+        return files;
+    };
+
     if (fs::exists(userWordsFile, ec)) {
         readWords(userWordsFile);
     }
@@ -910,23 +1014,14 @@ void AndroidKeyboardEngine::reloadUserWordsIfNeeded() {
                 order = std::stoi(parts[2]);
             } catch (...) {
             }
-            phrases.push_back({std::move(key), order, std::move(phrase)});
+            data->phrases.push_back({std::move(key), order, std::move(phrase)});
         }
-        std::stable_sort(phrases.begin(), phrases.end(), [](const auto &lhs, const auto &rhs) {
+        std::stable_sort(data->phrases.begin(), data->phrases.end(), [](const auto &lhs, const auto &rhs) {
             return lhs.order < rhs.order;
         });
     }
-    if (fs::exists(dictionariesDir, ec) && fs::is_directory(dictionariesDir, ec)) {
-        std::vector<fs::path> dictionaries;
-        for (const auto &entry: fs::directory_iterator(dictionariesDir, ec)) {
-            if (entry.is_regular_file(ec) && entry.path().extension() == ".txt") {
-                dictionaries.emplace_back(entry.path());
-            }
-        }
-        std::sort(dictionaries.begin(), dictionaries.end());
-        for (const auto &path: dictionaries) {
-            readWords(path);
-        }
+    for (const auto &path: listTextFiles(dictionariesDir)) {
+        readWords(path);
     }
     for (const auto &path: systemPhraseFiles) {
         readPhrasePredictions(path, 1);
@@ -940,21 +1035,11 @@ void AndroidKeyboardEngine::reloadUserWordsIfNeeded() {
     if (fs::exists(learnedPhrasePredictionsFile, ec)) {
         readLearnedPhrasePredictions(learnedPhrasePredictionsFile);
     }
-    if (fs::exists(phraseBooksDir, ec) && fs::is_directory(phraseBooksDir, ec)) {
-        std::vector<fs::path> phraseBooks;
-        for (const auto &entry: fs::directory_iterator(phraseBooksDir, ec)) {
-            if (entry.is_regular_file(ec) && entry.path().extension() == ".txt") {
-                phraseBooks.emplace_back(entry.path());
-            }
-        }
-        std::sort(phraseBooks.begin(), phraseBooks.end());
-        for (const auto &path: phraseBooks) {
-            readPhrasePredictions(path, 5);
-        }
+    for (const auto &path: listTextFiles(phraseBooksDir)) {
+        readPhrasePredictions(path, 5);
     }
-    std::unordered_map<std::string, std::vector<PhrasePrediction>> predictions;
     for (auto &[prefix, nextScores]: predictionScores) {
-        auto &items = predictions[prefix];
+        auto &items = data->predictions[prefix];
         items.reserve(nextScores.size());
         for (auto &[next, score]: nextScores) {
             items.push_back({std::move(next), score});
@@ -969,10 +1054,7 @@ void AndroidKeyboardEngine::reloadUserWordsIfNeeded() {
             items.resize(SpellCandidateSize);
         }
     }
-    userWords_ = std::move(words);
-    customPhrases_ = std::move(phrases);
-    phrasePredictions_ = std::move(predictions);
-    userWordsLastModified_ = newest;
+    return data;
 }
 
 std::vector<std::pair<std::string, std::string>>
@@ -982,13 +1064,12 @@ AndroidKeyboardEngine::userWordHints(const std::string &input) {
         return result;
     }
     const auto lowerInput = asciiLower(input);
-    for (const auto &word: userWords_) {
-        const auto lowerWord = asciiLower(word);
-        if (lowerWord.size() < lowerInput.size() ||
-            lowerWord.compare(0, lowerInput.size(), lowerInput) != 0) {
+    for (const auto &entry: userWords_) {
+        if (entry.lower.size() < lowerInput.size() ||
+            entry.lower.compare(0, lowerInput.size(), lowerInput) != 0) {
             continue;
         }
-        result.emplace_back(word, word);
+        result.emplace_back(entry.word, entry.word);
         if (result.size() >= static_cast<size_t>(SpellCandidateSize)) {
             break;
         }

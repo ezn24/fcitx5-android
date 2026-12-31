@@ -110,6 +110,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     }
 
     inner class Keyboard : ManagedPreferenceCategory(R.string.virtual_keyboard, sharedPreferences) {
+        val suggestContacts = switch(R.string.suggest_contacts, "suggest_contacts", false)
         val allowFloatingKeyboardIntent = switch(
             R.string.allow_floating_keyboard_intent,
             "allow_floating_keyboard_intent",
