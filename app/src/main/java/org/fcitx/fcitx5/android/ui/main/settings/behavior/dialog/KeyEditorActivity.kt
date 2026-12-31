@@ -1256,159 +1256,67 @@ class KeyEditorActivity : AppCompatActivity() {
         return snapshotOf(buildDraftKeyData()) != baselineKeySnapshot
     }
 
+    private fun displayTextForm(
+        modeSpecific: Boolean,
+        simpleEdit: EditText?,
+        simpleValue: String,
+        rows: List<KeyboardEditorUiBuilder.DisplayTextRowBinding>
+    ) = DisplayTextForm(
+        modeSpecific = modeSpecific,
+        simpleEdit = simpleEdit?.text?.toString(),
+        simpleValue = simpleValue,
+        rows = rows.map {
+            (it.modeEdit.text?.toString().orEmpty()) to (it.valueEdit.text?.toString().orEmpty())
+        }
+    )
+
+    /** Reads the current widget values into the Android-free [KeyEditorForm]. */
+    private fun collectForm(): KeyEditorForm = KeyEditorForm(
+        type = selectedType,
+        disableWeightEditing = disableWeightEditing,
+        composeOverrideEditorMode = composeOverrideEditorMode,
+        independentColor = independentColor,
+        composeOverride = composeOverrideData?.let { toSerializableMap(it) },
+        rowHeightPercent = rowHeightPercentEdit?.text?.toString(),
+        alphabetMain = alphabetMainEdit?.text?.toString(),
+        alphabetAlt = alphabetAltEdit?.text?.toString(),
+        alphabetWeight = alphabetWeightEdit?.text?.toString(),
+        alphabetDisplayText = displayTextForm(
+            alphabetDisplayTextModeSpecific,
+            alphabetDisplayTextSimpleEdit,
+            alphabetDisplayTextSimpleValue,
+            alphabetDisplayTextRowBindings
+        ),
+        layoutSwitchLabel = layoutSwitchLabelEdit?.text?.toString(),
+        layoutSwitchTarget = layoutSwitchTargetSpinner?.selectedItemPosition
+            ?.let { KeyboardEditorUiBuilder.SWITCH_TARGET_OPTIONS.getOrNull(it)?.value },
+        layoutSwitchWeight = layoutSwitchWeightEdit?.text?.toString(),
+        symbolLabel = symbolLabelEdit?.text?.toString(),
+        symbolWeight = symbolWeightEdit?.text?.toString(),
+        macroLabel = macroLabelEdit?.text?.toString(),
+        macroDisplayText = displayTextForm(
+            macroDisplayTextModeSpecific,
+            macroDisplayTextSimpleEdit,
+            macroDisplayTextSimpleValue,
+            macroDisplayTextRowBindings
+        ),
+        macroAltLabel = macroAltLabelEdit?.text?.toString(),
+        macroLongPressLabel = macroLongPressLabelEdit?.text?.toString(),
+        macroWeight = macroWeightEdit?.text?.toString(),
+        macroTapSteps = macroTapStepsData,
+        macroSwipeSteps = macroSwipeStepsData,
+        macroLongPressSteps = macroLongPressStepsData,
+        numPadLabel = numPadLabelEdit?.text?.toString(),
+        numPadSym = numPadSymSpinner?.selectedItemPosition
+            ?.let { KeyboardEditorUiBuilder.NUMPAD_OPTIONS.getOrNull(it)?.sym },
+        simpleWeight = simpleWeightEdit?.text?.toString(),
+        nonMacroSwipeLabel = nonMacroSwipeLabelEdit?.text?.toString(),
+        nonMacroSwipeSteps = nonMacroSwipeStepsData
+    )
+
     private fun buildDraftKeyData(): MutableMap<String, Any?> {
-        val draft = mutableMapOf<String, Any?>()
-        draft["type"] = selectedType
-
-        when (selectedType) {
-            "AlphabetKey" -> {
-                val main = alphabetMainEdit?.text?.toString().orEmpty()
-                val alt = alphabetAltEdit?.text?.toString().orEmpty()
-                if (main.isNotEmpty()) draft["main"] = main
-                if (alt.isNotEmpty()) draft["alt"] = alt
-                if (!disableWeightEditing) {
-                    parseWeight(alphabetWeightEdit?.text?.toString())?.let { draft["weight"] = it }
-                }
-
-                if (alphabetDisplayTextModeSpecific) {
-                    val displayTextMap = mutableMapOf<String, String>()
-                    alphabetDisplayTextRowBindings.forEach { binding ->
-                        val modeName = binding.modeEdit.text?.toString()?.trim().orEmpty()
-                        val modeValue = binding.valueEdit.text?.toString()?.trim().orEmpty()
-                        if (modeName.isNotEmpty() && modeValue.isNotEmpty()) {
-                            displayTextMap[modeName] = modeValue
-                        }
-                    }
-                    if (displayTextMap.isNotEmpty()) {
-                        draft["displayText"] = displayTextMap
-                    }
-                } else {
-                    val displayText = alphabetDisplayTextSimpleEdit?.text?.toString()?.trim()
-                        ?: alphabetDisplayTextSimpleValue.trim()
-                    if (displayText.isNotEmpty()) {
-                        draft["displayText"] = displayText
-                    }
-                }
-            }
-
-            "LayoutSwitchKey" -> {
-                val label = layoutSwitchLabelEdit?.text?.toString()?.ifEmpty { "?123" }.orEmpty()
-                if (label.isNotEmpty()) draft["label"] = label
-                val target = layoutSwitchTargetSpinner?.selectedItemPosition
-                    ?.let { KeyboardEditorUiBuilder.SWITCH_TARGET_OPTIONS.getOrNull(it)?.value }
-                    ?.orEmpty()
-                if (!target.isNullOrEmpty()) draft["subLabel"] = target
-                val swipeLabel = nonMacroSwipeLabelEdit?.text?.toString()?.trim().orEmpty()
-                if (swipeLabel.isNotEmpty()) draft["swipeLabel"] = swipeLabel
-                if (!disableWeightEditing) {
-                    parseWeight(layoutSwitchWeightEdit?.text?.toString())?.let { draft["weight"] = it }
-                }
-                if (nonMacroSwipeStepsData.isNotEmpty()) {
-                    draft["swipe"] = mapOf("macro" to nonMacroSwipeStepsData)
-                }
-            }
-
-            "SymbolKey" -> {
-                val label = symbolLabelEdit?.text?.toString()?.ifEmpty { "." }.orEmpty()
-                if (label.isNotEmpty()) draft["label"] = label
-                val swipeLabel = nonMacroSwipeLabelEdit?.text?.toString()?.trim().orEmpty()
-                if (swipeLabel.isNotEmpty()) draft["swipeLabel"] = swipeLabel
-                if (!disableWeightEditing) {
-                    parseWeight(symbolWeightEdit?.text?.toString())?.let { draft["weight"] = it }
-                }
-                if (nonMacroSwipeStepsData.isNotEmpty()) {
-                    draft["swipe"] = mapOf("macro" to nonMacroSwipeStepsData)
-                }
-            }
-
-            "MacroKey" -> {
-                val baseLabel = macroLabelEdit?.text?.toString().orEmpty()
-                if (baseLabel.isNotEmpty()) draft["label"] = baseLabel
-                val altLabel = macroAltLabelEdit?.text?.toString().orEmpty()
-                if (altLabel.isNotEmpty()) draft["altLabel"] = altLabel
-                val longPressLabel = macroLongPressLabelEdit?.text?.toString().orEmpty()
-                if (longPressLabel.isNotEmpty()) draft["longPressLabel"] = longPressLabel
-                if (!disableWeightEditing) {
-                    parseWeight(macroWeightEdit?.text?.toString())?.let { draft["weight"] = it }
-                }
-
-                if (macroDisplayTextModeSpecific) {
-                    val displayTextMap = mutableMapOf<String, String>()
-                    macroDisplayTextRowBindings.forEach { binding ->
-                        val modeName = binding.modeEdit.text?.toString()?.trim().orEmpty()
-                        val modeValue = binding.valueEdit.text?.toString()?.trim().orEmpty()
-                        if (modeName.isNotEmpty() && modeValue.isNotEmpty()) {
-                            displayTextMap[modeName] = modeValue
-                        }
-                    }
-                    if (displayTextMap.isNotEmpty()) {
-                        draft["displayText"] = displayTextMap
-                    }
-                } else {
-                    val displayText = macroDisplayTextSimpleEdit?.text?.toString()?.trim()
-                        ?: macroDisplayTextSimpleValue.trim()
-                    if (displayText.isNotEmpty()) {
-                        draft["displayText"] = displayText
-                    }
-                }
-
-                if (macroTapStepsData.isNotEmpty()) {
-                    draft["tap"] = mapOf("macro" to macroTapStepsData)
-                }
-
-                if (macroSwipeStepsData.isNotEmpty()) {
-                    draft["swipe"] = mapOf("macro" to macroSwipeStepsData)
-                }
-
-                if (macroLongPressStepsData.isNotEmpty()) {
-                    draft["longPress"] = mapOf("macro" to macroLongPressStepsData)
-                }
-            }
-
-            "CapsKey", "ReturnKey", "BackspaceKey" -> {
-                val swipeLabel = nonMacroSwipeLabelEdit?.text?.toString()?.trim().orEmpty()
-                if (swipeLabel.isNotEmpty()) draft["swipeLabel"] = swipeLabel
-                if (!disableWeightEditing) {
-                    parseWeight(simpleWeightEdit?.text?.toString())?.let { draft["weight"] = it }
-                }
-                if (nonMacroSwipeStepsData.isNotEmpty()) {
-                    draft["swipe"] = mapOf("macro" to nonMacroSwipeStepsData)
-                }
-            }
-
-            "CommaKey", "LanguageKey", "SpaceKey" -> {
-                if (!disableWeightEditing) {
-                    parseWeight(simpleWeightEdit?.text?.toString())?.let { draft["weight"] = it }
-                }
-            }
-
-            "NumPadKey" -> {
-                val label = numPadLabelEdit?.text?.toString()?.ifEmpty { "0" }.orEmpty()
-                if (label.isNotEmpty()) draft["label"] = label
-                numPadSymSpinner?.selectedItemPosition
-                    ?.let { KeyboardEditorUiBuilder.NUMPAD_OPTIONS.getOrNull(it)?.sym }
-                    ?.let { draft["sym"] = it }
-                if (!disableWeightEditing) {
-                    parseWeight(simpleWeightEdit?.text?.toString())?.let { draft["weight"] = it }
-                }
-            }
-
-            "MiniSpaceKey" -> {
-                if (!disableWeightEditing) {
-                    parseWeight(simpleWeightEdit?.text?.toString())?.let { draft["weight"] = it }
-                }
-            }
-        }
-        if (!composeOverrideEditorMode) {
-            parseRowHeightPercent(rowHeightPercentEdit?.text?.toString())?.let { draft["rowHeightPercent"] = it }
-        }
-        composeOverrideData?.let { draft["composeOverride"] = toSerializableMap(it) }
-        if (composeOverrideEditorMode) {
-            draft["independentColor"] = independentColor
-        }
-
+        val draft = KeyEditorLogic.buildDraft(collectForm())
         appendColorOverrides(draft)
-
         return draft
     }
 
@@ -1560,32 +1468,25 @@ class KeyEditorActivity : AppCompatActivity() {
     }
 
     private fun saveAndFinish() {
-        val result = validateAndSave(
-            selectedType,
-            alphabetMainEdit,
-            alphabetAltEdit,
-            alphabetWeightEdit,
-            alphabetDisplayTextModeSpecific,
-            alphabetDisplayTextSimpleEdit,
-            alphabetDisplayTextSimpleValue,
-            alphabetDisplayTextModeItems,
-            alphabetDisplayTextRowBindings,
-            layoutSwitchLabelEdit,
-            layoutSwitchTargetSpinner,
-            layoutSwitchWeightEdit,
-            symbolLabelEdit,
-            symbolWeightEdit,
-            macroLabelEdit,
-            macroDisplayTextModeSpecific,
-            macroDisplayTextSimpleEdit,
-            macroDisplayTextSimpleValue,
-            macroDisplayTextModeItems,
-            macroDisplayTextRowBindings,
-            macroAltLabelEdit,
-            macroLongPressLabelEdit,
-            macroWeightEdit,
-            simpleWeightEdit
-        ) ?: return
+        val form = collectForm()
+        val validation = KeyEditorLogic.validate(form)
+        if (validation.longPressLabelNotice) {
+            Toast.makeText(this, R.string.text_keyboard_layout_longpress_label_fallback_notice, Toast.LENGTH_SHORT).show()
+        }
+        validation.error?.let { error ->
+            val res = when (error) {
+                KeyEditorError.ALPHABET_MAIN_REQUIRED -> R.string.text_keyboard_layout_alphabet_key_main_required
+                KeyEditorError.ALPHABET_ALT_REQUIRED -> R.string.text_keyboard_layout_alphabet_key_alt_required
+                KeyEditorError.ALPHABET_MAIN_LENGTH_INVALID -> R.string.text_keyboard_layout_alphabet_key_main_length_invalid
+                KeyEditorError.ALPHABET_ALT_LENGTH_INVALID -> R.string.text_keyboard_layout_alphabet_key_alt_length_invalid
+                KeyEditorError.MACRO_LABEL_REQUIRED -> R.string.text_keyboard_layout_macro_key_label_required
+                KeyEditorError.ROW_HEIGHT_INVALID -> R.string.text_keyboard_layout_row_height_percent_invalid
+            }
+            Toast.makeText(this, res, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val result = KeyEditorLogic.buildSaved(form)
+        appendColorOverrides(result)
 
         val data = Intent().apply {
             putExtra(EXTRA_RESULT_ACTION, RESULT_ACTION_SAVE)
@@ -1653,230 +1554,6 @@ class KeyEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun validateAndSave(
-        selectedType: String,
-        alphabetMainEdit: EditText?,
-        alphabetAltEdit: EditText?,
-        alphabetWeightEdit: EditText?,
-        alphabetDisplayTextModeSpecific: Boolean,
-        alphabetDisplayTextSimpleEdit: EditText?,
-        alphabetDisplayTextSimpleValue: String,
-        alphabetDisplayTextModeItems: List<KeyboardEditorUiBuilder.DisplayTextItem>,
-        alphabetDisplayTextRowBindings: List<KeyboardEditorUiBuilder.DisplayTextRowBinding>,
-        layoutSwitchLabelEdit: EditText?,
-        layoutSwitchTargetSpinner: Spinner?,
-        layoutSwitchWeightEdit: EditText?,
-        symbolLabelEdit: EditText?,
-        symbolWeightEdit: EditText?,
-        macroLabelEdit: EditText?,
-        macroDisplayTextModeSpecific: Boolean,
-        macroDisplayTextSimpleEdit: EditText?,
-        macroDisplayTextSimpleValue: String,
-        macroDisplayTextModeItems: List<KeyboardEditorUiBuilder.DisplayTextItem>,
-        macroDisplayTextRowBindings: List<KeyboardEditorUiBuilder.DisplayTextRowBinding>,
-        macroAltLabelEdit: EditText?,
-        macroLongPressLabelEdit: EditText?,
-        macroWeightEdit: EditText?,
-        simpleWeightEdit: EditText?
-    ): MutableMap<String, Any?>? {
-        if (selectedType == "AlphabetKey") {
-            val main = alphabetMainEdit?.text?.toString()?.trim().orEmpty()
-            val alt = alphabetAltEdit?.text?.toString()?.trim().orEmpty()
-
-            if (main.isEmpty()) {
-                Toast.makeText(this, R.string.text_keyboard_layout_alphabet_key_main_required, Toast.LENGTH_SHORT).show()
-                return null
-            }
-            if (alt.isEmpty()) {
-                Toast.makeText(this, R.string.text_keyboard_layout_alphabet_key_alt_required, Toast.LENGTH_SHORT).show()
-                return null
-            }
-            if (main.length != 1) {
-                Toast.makeText(this, getString(R.string.text_keyboard_layout_alphabet_key_main_length_invalid), Toast.LENGTH_SHORT).show()
-                return null
-            }
-            if (alt.length != 1) {
-                Toast.makeText(this, getString(R.string.text_keyboard_layout_alphabet_key_alt_length_invalid), Toast.LENGTH_SHORT).show()
-                return null
-            }
-        }
-
-        if (selectedType == "MacroKey") {
-            val label = macroLabelEdit?.text?.toString()?.trim().orEmpty()
-            if (label.isEmpty()) {
-                Toast.makeText(this, R.string.text_keyboard_layout_macro_key_label_required, Toast.LENGTH_SHORT).show()
-                return null
-            }
-            val longPressLabel = macroLongPressLabelEdit?.text?.toString()?.trim().orEmpty()
-            if (macroLongPressStepsData.isNotEmpty() && longPressLabel.isEmpty()) {
-                Toast.makeText(this, R.string.text_keyboard_layout_longpress_label_fallback_notice, Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        if (!composeOverrideEditorMode) {
-            val rawRowHeight = rowHeightPercentEdit?.text?.toString()?.trim().orEmpty()
-            if (rawRowHeight.isNotEmpty() && parseRowHeightPercent(rawRowHeight) == null) {
-                Toast.makeText(this, R.string.text_keyboard_layout_row_height_percent_invalid, Toast.LENGTH_SHORT).show()
-                return null
-            }
-        }
-
-        val newKey = mutableMapOf<String, Any?>()
-        newKey["type"] = selectedType
-
-        when (selectedType) {
-            "AlphabetKey" -> {
-                newKey["main"] = alphabetMainEdit?.text?.toString().orEmpty()
-                newKey["alt"] = alphabetAltEdit?.text?.toString().orEmpty()
-                if (!disableWeightEditing) {
-                    parseWeight(alphabetWeightEdit?.text?.toString())?.let { newKey["weight"] = it }
-                }
-
-                if (alphabetDisplayTextModeSpecific) {
-                    val displayTextMap = mutableMapOf<String, String>()
-                    alphabetDisplayTextRowBindings.forEach { binding ->
-                        val modeName = binding.modeEdit.text?.toString()?.trim().orEmpty()
-                        val modeValue = binding.valueEdit.text?.toString()?.trim().orEmpty()
-                        if (modeName.isNotEmpty() && modeValue.isNotEmpty()) {
-                            displayTextMap[modeName] = modeValue
-                        }
-                    }
-                    if (displayTextMap.isNotEmpty()) {
-                        newKey["displayText"] = displayTextMap
-                    }
-                } else {
-                    val displayText = alphabetDisplayTextSimpleEdit?.text?.toString()?.trim()
-                        ?: alphabetDisplayTextSimpleValue.trim()
-                    if (displayText.isNotEmpty()) {
-                        newKey["displayText"] = displayText
-                    }
-                }
-            }
-
-            "LayoutSwitchKey" -> {
-                newKey["label"] = layoutSwitchLabelEdit?.text?.toString()?.ifEmpty { "?123" }.orEmpty()
-                val target = layoutSwitchTargetSpinner?.selectedItemPosition
-                    ?.let { KeyboardEditorUiBuilder.SWITCH_TARGET_OPTIONS.getOrNull(it)?.value }
-                    ?.orEmpty()
-                if (!target.isNullOrEmpty()) newKey["subLabel"] = target
-                val swipeLabel = nonMacroSwipeLabelEdit?.text?.toString()?.trim().orEmpty()
-                if (swipeLabel.isNotEmpty()) newKey["swipeLabel"] = swipeLabel
-                if (!disableWeightEditing) {
-                    parseWeight(layoutSwitchWeightEdit?.text?.toString())?.let { newKey["weight"] = it }
-                }
-                if (nonMacroSwipeStepsData.isNotEmpty()) {
-                    newKey["swipe"] = mapOf("macro" to nonMacroSwipeStepsData)
-                }
-            }
-
-            "SymbolKey" -> {
-                newKey["label"] = symbolLabelEdit?.text?.toString()?.ifEmpty { "." }.orEmpty()
-                val swipeLabel = nonMacroSwipeLabelEdit?.text?.toString()?.trim().orEmpty()
-                if (swipeLabel.isNotEmpty()) newKey["swipeLabel"] = swipeLabel
-                if (!disableWeightEditing) {
-                    parseWeight(symbolWeightEdit?.text?.toString())?.let { newKey["weight"] = it }
-                }
-                if (nonMacroSwipeStepsData.isNotEmpty()) {
-                    newKey["swipe"] = mapOf("macro" to nonMacroSwipeStepsData)
-                }
-            }
-
-            "MacroKey" -> {
-                val baseLabel = macroLabelEdit?.text?.toString().orEmpty()
-                newKey["label"] = baseLabel
-                val altLabel = macroAltLabelEdit?.text?.toString().orEmpty()
-                if (altLabel.isNotEmpty()) newKey["altLabel"] = altLabel
-                val longPressLabel = macroLongPressLabelEdit?.text?.toString().orEmpty()
-                if (longPressLabel.isNotEmpty()) newKey["longPressLabel"] = longPressLabel
-                if (!disableWeightEditing) {
-                    parseWeight(macroWeightEdit?.text?.toString())?.let { newKey["weight"] = it }
-                }
-
-                if (macroDisplayTextModeSpecific) {
-                    val displayTextMap = mutableMapOf<String, String>()
-                    macroDisplayTextRowBindings.forEach { binding ->
-                        val modeName = binding.modeEdit.text?.toString()?.trim().orEmpty()
-                        val modeValue = binding.valueEdit.text?.toString()?.trim().orEmpty()
-                        if (modeName.isNotEmpty() && modeValue.isNotEmpty()) {
-                            displayTextMap[modeName] = modeValue
-                        }
-                    }
-                    if (displayTextMap.isNotEmpty()) {
-                        newKey["displayText"] = displayTextMap
-                    }
-                } else {
-                    val displayText = macroDisplayTextSimpleEdit?.text?.toString()?.trim()
-                        ?: macroDisplayTextSimpleValue.trim()
-                    if (displayText.isNotEmpty()) {
-                        newKey["displayText"] = displayText
-                    }
-                }
-
-                if (macroTapStepsData.isNotEmpty()) {
-                    newKey["tap"] = mapOf("macro" to macroTapStepsData)
-                } else {
-                    newKey["tap"] = mapOf(
-                        "macro" to listOf(
-                            mapOf("type" to "text", "text" to "")
-                        )
-                    )
-                }
-
-                if (macroSwipeStepsData.isNotEmpty()) {
-                    newKey["swipe"] = mapOf("macro" to macroSwipeStepsData)
-                }
-
-                if (macroLongPressStepsData.isNotEmpty()) {
-                    newKey["longPress"] = mapOf("macro" to macroLongPressStepsData)
-                }
-            }
-
-            "CapsKey", "ReturnKey", "BackspaceKey" -> {
-                val swipeLabel = nonMacroSwipeLabelEdit?.text?.toString()?.trim().orEmpty()
-                if (swipeLabel.isNotEmpty()) newKey["swipeLabel"] = swipeLabel
-                if (!disableWeightEditing) {
-                    parseWeight(simpleWeightEdit?.text?.toString())?.let { newKey["weight"] = it }
-                }
-                if (nonMacroSwipeStepsData.isNotEmpty()) {
-                    newKey["swipe"] = mapOf("macro" to nonMacroSwipeStepsData)
-                }
-            }
-
-            "CommaKey", "LanguageKey", "SpaceKey" -> {
-                if (!disableWeightEditing) {
-                    parseWeight(simpleWeightEdit?.text?.toString())?.let { newKey["weight"] = it }
-                }
-            }
-
-            "NumPadKey" -> {
-                newKey["label"] = numPadLabelEdit?.text?.toString()?.ifEmpty { "0" }.orEmpty()
-                numPadSymSpinner?.selectedItemPosition
-                    ?.let { KeyboardEditorUiBuilder.NUMPAD_OPTIONS.getOrNull(it)?.sym }
-                    ?.let { newKey["sym"] = it }
-                if (!disableWeightEditing) {
-                    parseWeight(simpleWeightEdit?.text?.toString())?.let { newKey["weight"] = it }
-                }
-            }
-
-            "MiniSpaceKey" -> {
-                if (!disableWeightEditing) {
-                    parseWeight(simpleWeightEdit?.text?.toString())?.let { newKey["weight"] = it }
-                }
-            }
-        }
-        if (!composeOverrideEditorMode) {
-            parseRowHeightPercent(rowHeightPercentEdit?.text?.toString())?.let { newKey["rowHeightPercent"] = it }
-        }
-        composeOverrideData?.let { newKey["composeOverride"] = toSerializableMap(it) }
-        if (composeOverrideEditorMode) {
-            newKey["independentColor"] = independentColor
-        }
-
-        appendColorOverrides(newKey)
-
-        return newKey
-    }
-
     private fun appendColorOverrides(target: MutableMap<String, Any?>) {
         if (composeOverrideEditorMode && !independentColor) return
         availableColorFields().forEach { field ->
@@ -1930,18 +1607,6 @@ class KeyEditorActivity : AppCompatActivity() {
         return editableColorFields.filter { field ->
             field.supportedTypes?.contains(selectedType) ?: true
         }
-    }
-
-    private fun parseWeight(text: String?): Float? {
-        val weight = text?.toFloatOrNull()
-        return weight?.takeIf { it in 0.0f..1.0f }
-    }
-
-    private fun parseRowHeightPercent(text: String?): Float? {
-        val value = text?.trim()
-            ?.takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
-            ?.toFloatOrNull()
-        return value?.takeIf { it in 1f..100f }
     }
 
     companion object {
