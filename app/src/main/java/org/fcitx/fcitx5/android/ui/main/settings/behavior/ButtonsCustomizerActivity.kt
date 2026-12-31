@@ -69,6 +69,9 @@ import java.io.File
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
@@ -180,6 +183,9 @@ class ButtonsCustomizerActivity : AppCompatActivity() {
         buildUi()
         updateSaveButtonState()
         setContent {
+          org.fcitx.fcitx5.android.ui.compose.FcitxSettingsTheme {
+            addDialogDef?.let { AddButtonDialog(it) }
+            buttonEditRequest?.let { ButtonEditDialog(it) }
             SettingsScaffold(
                 title = stringResource(R.string.edit_buttons),
                 onBack = { finish() },
@@ -191,6 +197,7 @@ class ButtonsCustomizerActivity : AppCompatActivity() {
             ) { padding ->
                 AndroidView(factory = { scrollView }, modifier = Modifier.padding(padding).fillMaxSize())
             }
+          }
         }
     }
 
@@ -532,33 +539,55 @@ class ButtonsCustomizerActivity : AppCompatActivity() {
         }
     }
 
+    private var addDialogDef by androidx.compose.runtime.mutableStateOf<ButtonDefinition?>(null)
+
     private fun openAddButtonDialog(buttonDef: ButtonDefinition) {
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.add_button_to_section_title))
-            .setItems(arrayOf(getString(R.string.kawaii_bar_section), getString(R.string.status_area_section))) { _, which ->
-                val newButton = ConfigurableButton(
-                    id = buttonDef.id,
-                    icon = null,
-                    label = null,
-                )
+        addDialogDef = buttonDef
+    }
 
-                val targetSection = if (which == 0) Section.KawaiiBar else Section.StatusArea
-                // Find the position before the section's "+" placeholder
-                val insertPosition = if (targetSection == Section.KawaiiBar) {
-                    val kawaiiBarEndIndex = items.indexOfFirst { it is ListItem.AddButtonPlaceholder }
-                    if (kawaiiBarEndIndex >= 0) kawaiiBarEndIndex else items.size
-                } else {
-                    val statusAreaEndIndex = items.indexOfFirst { it is ListItem.StatusAreaAddButtonPlaceholder }
-                    if (statusAreaEndIndex >= 0) statusAreaEndIndex else items.size
+    private fun addButtonToSection(buttonDef: ButtonDefinition, targetSection: Section) {
+        val newButton = ConfigurableButton(
+            id = buttonDef.id,
+            icon = null,
+            label = null,
+        )
+        // Find the position before the section's "+" placeholder
+        val insertPosition = if (targetSection == Section.KawaiiBar) {
+            val kawaiiBarEndIndex = items.indexOfFirst { it is ListItem.AddButtonPlaceholder }
+            if (kawaiiBarEndIndex >= 0) kawaiiBarEndIndex else items.size
+        } else {
+            val statusAreaEndIndex = items.indexOfFirst { it is ListItem.StatusAreaAddButtonPlaceholder }
+            if (statusAreaEndIndex >= 0) statusAreaEndIndex else items.size
+        }
+        items.add(insertPosition, ListItem.ButtonItem(newButton, targetSection))
+        adapter?.notifyItemInserted(insertPosition)
+        updateAddButtonsSection()
+        adapter?.notifyDataSetChanged() // 更新 AddButtons 区域
+        updateSaveButtonState()
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun AddButtonDialog(def: ButtonDefinition) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { addDialogDef = null },
+            title = { Text(stringResource(R.string.add_button_to_section_title)) },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    TextButton(
+                        onClick = { addDialogDef = null; addButtonToSection(def, Section.KawaiiBar) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(stringResource(R.string.kawaii_bar_section)) }
+                    TextButton(
+                        onClick = { addDialogDef = null; addButtonToSection(def, Section.StatusArea) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(stringResource(R.string.status_area_section)) }
                 }
-
-                items.add(insertPosition, ListItem.ButtonItem(newButton, targetSection))
-                adapter?.notifyItemInserted(insertPosition)
-                updateAddButtonsSection()
-                adapter?.notifyDataSetChanged() // 更新 AddButtons 区域
-                updateSaveButtonState()
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { addDialogDef = null }) { Text(stringResource(R.string.cancel)) }
             }
-            .show()
+        )
     }
 
     // Macro editor launcher
@@ -651,206 +680,173 @@ class ButtonsCustomizerActivity : AppCompatActivity() {
         )
     }.getOrDefault(emptyList())
 
-    private fun labeledInput(label: String, hint: String, value: String?, parent: LinearLayout): EditText {
-        val row = LinearLayout(parent.context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, 0)
-        }
-        TextView(parent.context).apply {
-            text = label
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(wrapContent, wrapContent).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
-        }.also { row.addView(it) }
-        val editText = EditText(parent.context).apply {
-            this.hint = hint
-            setText(value ?: "")
-            layoutParams = LinearLayout.LayoutParams(0, wrapContent).apply { weight = 1f; marginStart = dp(8) }
-        }
-        row.addView(editText)
-        parent.addView(row)
-        return editText
-    }
+    private class ButtonEditRequest(val button: ConfigurableButton, val position: Int, val section: Section)
+
+    private var buttonEditRequest by androidx.compose.runtime.mutableStateOf<ButtonEditRequest?>(null)
 
     private fun openButtonEditor(button: ConfigurableButton, position: Int, section: Section) {
+        buttonEditRequest = ButtonEditRequest(button, position, section)
+    }
+
+    private fun stepsSummary(s: List<MacroStep>?): String {
+        if (s.isNullOrEmpty()) return "(none)"
+        return s.joinToString(" → ") { step ->
+            when (step) {
+                is MacroStep.Tap -> "Tap ${step.keys.joinToString { (it as? KeyRef.Fcitx)?.code ?: it.toString() }}"
+                is MacroStep.Text -> "Text: ${step.text.take(12)}"
+                is MacroStep.AppAction -> "App: ${step.id}"
+                is MacroStep.Shortcut -> "Shortcut: ${step.key}"
+                is MacroStep.Edit -> "Edit: ${step.action}"
+                is MacroStep.Down -> "Down: ${step.keys.size} key(s)"
+                is MacroStep.Up -> "Up: ${step.keys.size} key(s)"
+                is MacroStep.LayerSwitch -> "Layer: ${step.mode}→${step.target}"
+            }
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ButtonEditDialog(req: ButtonEditRequest) {
+        val button = req.button
+        val position = req.position
         val isBuiltIn = button.id in builtInButtonIds
+        var id by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(button.id) }
+        var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(button.text.orEmpty()) }
+        var label by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(button.label.orEmpty()) }
+        var iconPath by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(button.icon) }
+        var steps by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(button.macroSteps) }
+        var confirmDelete by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        val noIconText = stringResource(R.string.edit_button_no_custom_icon)
 
-        val dialogView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-        }
+        fun dismiss() { buttonEditRequest = null }
 
-        // Macro steps data
-        var currentSteps = button.macroSteps
-        lateinit var stepsSummaryText: TextView
-        fun stepsSummary(): String {
-            val s = currentSteps ?: return "(none)"
-            if (s.isEmpty()) return "(none)"
-            return s.joinToString(" → ") { step ->
-                when (step) {
-                    is MacroStep.Tap -> "Tap ${step.keys.joinToString { (it as? KeyRef.Fcitx)?.code ?: it.toString() }}"
-                    is MacroStep.Text -> "Text: ${step.text.take(12)}"
-                    is MacroStep.AppAction -> "App: ${step.id}"
-                    is MacroStep.Shortcut -> "Shortcut: ${step.key}"
-                    is MacroStep.Edit -> "Edit: ${step.action}"
-                    is MacroStep.Down -> "Down: ${step.keys.size} key(s)"
-                    is MacroStep.Up -> "Up: ${step.keys.size} key(s)"
-                    is MacroStep.LayerSwitch -> "Layer: ${step.mode}→${step.target}"
+        fun confirm() {
+            val customText = text.trim().ifEmpty { null }
+            val customLabel = if (isBuiltIn) null else label.trim().ifEmpty { null }
+            val newId = if (isBuiltIn) button.id else id.trim().takeIf { it.isNotEmpty() } ?: button.id
+            val reservedIds = setOf("more", "input_method_options")
+            if (newId in reservedIds) {
+                Toast.makeText(this, R.string.edit_button_id_reserved, Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (newId != button.id) {
+                val duplicate = items.filterIsInstance<ListItem.ButtonItem>()
+                    .filterIndexed { idx, _ -> idx != position }
+                    .any { it.button.id == newId }
+                if (duplicate) {
+                    Toast.makeText(this, R.string.edit_button_id_duplicate, Toast.LENGTH_SHORT).show()
+                    return
                 }
             }
+            val updatedButton = ConfigurableButton(
+                id = newId,
+                icon = iconPath,
+                label = customLabel,
+                text = customText,
+                macroSteps = steps
+            )
+            items[position] = ListItem.ButtonItem(updatedButton, req.section)
+            adapter?.notifyItemChanged(position)
+            updateSaveButtonState()
+            dismiss()
         }
 
-        // ID input (only for non-built-in)
-        var idInput: EditText? = null
-        if (!isBuiltIn) {
-            idInput = labeledInput(getString(R.string.edit_button_label_id), getString(R.string.edit_button_hint_id), button.id, dialogView)
-        }
-
-        // Text icon input
-        val textInput = labeledInput(getString(R.string.edit_button_label_text), getString(R.string.edit_button_hint_text), button.text, dialogView)
-
-        // Custom label input (only for non-built-in)
-        var labelInput: EditText? = null
-        if (!isBuiltIn) {
-            labelInput = labeledInput(getString(R.string.edit_button_label_label), getString(R.string.custom_label_hint), button.label, dialogView)
-        }
-
-        // File icon picker
-        var iconPath = button.icon
-        lateinit var iconPathText: TextView
-        val iconBtnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val pickIconBtn = Button(this).apply {
-            text = getString(R.string.edit_button_pick_icon)
-            textSize = 12f
-            layoutParams = LinearLayout.LayoutParams(0, wrapContent).apply { weight = 1f; topMargin = dp(4) }
-            setOnClickListener {
-                pendingIconCallback = { path ->
-                    if (path != null) {
-                        iconPath = path
-                        iconPathText.text = path.removePrefix("file:").takeLast(30)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { dismiss() },
+            title = { Text("${stringResource(R.string.edit_button_title)} ${button.id}") },
+            text = {
+                androidx.compose.foundation.layout.Column(
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())
+                ) {
+                    if (!isBuiltIn) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = id, onValueChange = { id = it }, singleLine = true,
+                            label = { Text(stringResource(R.string.edit_button_label_id)) },
+                            placeholder = { Text(stringResource(R.string.edit_button_hint_id)) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                }
-                iconPickerLauncher.launch(arrayOf("image/png", "image/webp", "image/svg+xml", "text/xml", "application/xml"))
-            }
-        }
-        val clearIconBtn = Button(this).apply {
-            text = "✕"
-            textSize = 12f
-            layoutParams = LinearLayout.LayoutParams(wrapContent, wrapContent).apply { marginStart = dp(4); topMargin = dp(4) }
-            setOnClickListener {
-                iconPath = null
-                iconPathText.text = getString(R.string.edit_button_no_custom_icon)
-            }
-        }
-        iconBtnRow.addView(pickIconBtn)
-        iconBtnRow.addView(clearIconBtn)
-        dialogView.addView(iconBtnRow)
-        iconPathText = TextView(this).apply {
-            text = if (button.icon != null && button.icon.startsWith("file:"))
-                button.icon.removePrefix("file:").takeLast(30) else getString(R.string.edit_button_no_custom_icon)
-            textSize = 11f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-            setPadding(dp(8), dp(2), 0, 0)
-        }
-        dialogView.addView(iconPathText)
-
-        // Edit Macro Steps button
-        if (!isBuiltIn) {
-            val macroBtn = Button(this).apply {
-                text = getString(R.string.edit_button_macro)
-                textSize = 12f
-                layoutParams = LinearLayout.LayoutParams(matchParent, wrapContent).apply { topMargin = dp(4) }
-                setOnClickListener {
-                    openMacroEditor(currentSteps) { newSteps ->
-                        if (newSteps != null) {
-                            currentSteps = newSteps.ifEmpty { null }
-                            stepsSummaryText.text = stepsSummary()
+                    androidx.compose.material3.OutlinedTextField(
+                        value = text, onValueChange = { text = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.edit_button_label_text)) },
+                        placeholder = { Text(stringResource(R.string.edit_button_hint_text)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!isBuiltIn) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = label, onValueChange = { label = it }, singleLine = true,
+                            label = { Text(stringResource(R.string.edit_button_label_label)) },
+                            placeholder = { Text(stringResource(R.string.custom_label_hint)) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        androidx.compose.material3.FilledTonalButton(
+                            onClick = {
+                                pendingIconCallback = { path -> if (path != null) iconPath = path }
+                                iconPickerLauncher.launch(arrayOf("image/png", "image/webp", "image/svg+xml", "text/xml", "application/xml"))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(stringResource(R.string.edit_button_pick_icon)) }
+                        TextButton(onClick = { iconPath = null }) { Text("✕") }
+                    }
+                    Text(
+                        iconPath?.takeIf { it.startsWith("file:") }?.removePrefix("file:")?.takeLast(30)
+                            ?: iconPath?.takeLast(30) ?: noIconText,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!isBuiltIn) {
+                        androidx.compose.material3.FilledTonalButton(
+                            onClick = {
+                                openMacroEditor(steps) { newSteps ->
+                                    if (newSteps != null) steps = newSteps.ifEmpty { null }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(stringResource(R.string.edit_button_macro)) }
+                        Text(
+                            stepsSummary(steps),
+                            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = { confirmDelete = true }) {
+                            Text(
+                                stringResource(R.string.delete),
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { confirm() }) { Text(stringResource(R.string.ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { dismiss() }) { Text(stringResource(R.string.cancel)) }
             }
-            dialogView.addView(macroBtn)
+        )
+        if (confirmDelete) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text(stringResource(R.string.delete_button_title)) },
+                text = { Text(stringResource(R.string.delete_button_confirm)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        items.removeAt(position)
+                        adapter?.notifyItemRemoved(position)
+                        updateAddButtonsSection()
+                        adapter?.notifyDataSetChanged()
+                        updateSaveButtonState()
+                        confirmDelete = false
+                        dismiss()
+                    }) { Text(stringResource(R.string.delete)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
+                }
+            )
         }
-
-        // Macro steps summary
-        if (!isBuiltIn) {
-            stepsSummaryText = TextView(this).apply {
-                text = stepsSummary()
-                textSize = 11f
-                setTextColor(styledColor(android.R.attr.textColorSecondary))
-                setPadding(dp(8), dp(4), 0, 0)
-            }
-            dialogView.addView(stepsSummaryText)
-        }
-
-        // Delete button (only for non-built-in buttons) - shown as neutral button in dialog
-        if (!isBuiltIn) {
-            dialogView.addView(View(this).apply { layoutParams = ViewGroup.LayoutParams(0, dp(8)) })
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("${getString(R.string.edit_button_title)} ${button.id}")
-            .setView(dialogView)
-            .apply {
-                if (!isBuiltIn) {
-                    setNeutralButton(R.string.delete) { dialog, _ ->
-                        AlertDialog.Builder(this@ButtonsCustomizerActivity)
-                            .setTitle(R.string.delete_button_title)
-                            .setMessage(R.string.delete_button_confirm)
-                            .setPositiveButton(R.string.delete) { _, _ ->
-                                items.removeAt(position)
-                                adapter?.notifyItemRemoved(position)
-                                updateAddButtonsSection()
-                                adapter?.notifyDataSetChanged()
-                                updateSaveButtonState()
-                                dialog.dismiss()
-                            }
-                            .setNegativeButton(R.string.cancel, null)
-                            .show()
-                    }
-                }
-            }
-            .setPositiveButton(R.string.ok) { _, _ ->
-                val customText = textInput.text?.toString()?.trim()?.ifEmpty { null }
-                val customLabel = if (isBuiltIn) null else labelInput?.text?.toString()?.trim()?.ifEmpty { null }
-
-                val newId = idInput?.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: button.id
-                // Validate ID
-                val reservedIds = setOf("more", "input_method_options")
-                if (newId.isEmpty()) {
-                    Toast.makeText(this@ButtonsCustomizerActivity, R.string.edit_button_id_empty, Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                if (newId in reservedIds) {
-                    Toast.makeText(this@ButtonsCustomizerActivity, R.string.edit_button_id_reserved, Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                if (newId != button.id) {
-                    val duplicate = items.filterIsInstance<ListItem.ButtonItem>()
-                        .filterIndexed { idx, _ -> idx != position }
-                        .any { it.button.id == newId }
-                    if (duplicate) {
-                        Toast.makeText(this@ButtonsCustomizerActivity, R.string.edit_button_id_duplicate, Toast.LENGTH_SHORT).show()
-                        return@setPositiveButton
-                    }
-                }
-
-                val updatedButton = ConfigurableButton(
-                    id = newId,
-                    icon = iconPath,
-                    label = customLabel,
-                    text = customText,
-                    macroSteps = currentSteps
-                )
-
-                items[position] = ListItem.ButtonItem(updatedButton, section)
-                adapter?.notifyItemChanged(position)
-                updateSaveButtonState()
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
     }
 
     private fun generateCustomButtonId(): String {
