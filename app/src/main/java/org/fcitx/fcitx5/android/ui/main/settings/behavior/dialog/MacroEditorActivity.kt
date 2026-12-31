@@ -1134,7 +1134,7 @@ class MacroEditorActivity : AppCompatActivity() {
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     )
                 } else {
-                    StepKeys(step)
+                    StepKeys(step, rev)
                 }
             }
             IconButton(onClick = { confirmDeleteStep(step) }) { Text("🗑") }
@@ -1143,9 +1143,11 @@ class MacroEditorActivity : AppCompatActivity() {
 
     @kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     @androidx.compose.runtime.Composable
-    private fun StepKeys(step: MacroStepData) {
+    private fun StepKeys(step: MacroStepData, rev: Int) {
         val isShortcut = step.type == "shortcut"
         val scheme = MaterialTheme.colorScheme
+        // `rev` must be actually used: Compose ignores unused params when deciding to recompose
+        androidx.compose.runtime.key(rev) {
         FlowRow(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1169,6 +1171,7 @@ class MacroEditorActivity : AppCompatActivity() {
             if (canAddKey || canPick) {
                 KeyChip(label = "+", color = scheme.primaryContainer, bold = true, onClick = { onAddChipClick(step) })
             }
+        }
         }
     }
 
