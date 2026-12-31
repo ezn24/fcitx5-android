@@ -66,6 +66,18 @@ import splitties.views.gravityCenter
 import splitties.views.imageDrawable
 import java.io.File
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.viewinterop.AndroidView
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 private val prettyJson = kotlinx.serialization.json.Json { prettyPrint = true }
 
 private fun ConfigurableButton.normalizedIcon(): ConfigurableButton =
@@ -76,14 +88,6 @@ private fun ConfigurableButton.normalizedIcon(): ConfigurableButton =
  * Uses a grid layout similar to Status Area for button display.
  */
 class ButtonsCustomizerActivity : AppCompatActivity() {
-
-    private val toolbar by lazy {
-        Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            setTitleTextColor(styledColor(android.R.attr.textColorPrimary))
-            elevation = dp(4f)
-        }
-    }
 
     private val scrollView by lazy {
         androidx.core.widget.NestedScrollView(this).apply {
@@ -111,20 +115,6 @@ class ButtonsCustomizerActivity : AppCompatActivity() {
         }
     }
 
-    private val ui by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(
-                toolbar,
-                LinearLayout.LayoutParams(matchParent, wrapContent)
-            )
-            addView(
-                scrollView,
-                LinearLayout.LayoutParams(matchParent, matchParent)
-            )
-        }
-    }
-
     private val provider: ConfigProvider = ConfigProviders.provider
     private val theme: Theme by lazy { ThemeManager.activeTheme }
 
@@ -135,7 +125,7 @@ class ButtonsCustomizerActivity : AppCompatActivity() {
     // Combined list: Section headers + buttons
     private val items = mutableListOf<ListItem>()
     private var originalItems = listOf<ListItem>()
-    private var saveMenuItem: MenuItem? = null
+    private var saveEnabled by androidx.compose.runtime.mutableStateOf(false)
     private var adapter: CombinedAdapter? = null
     private var touchHelper: ItemTouchHelper? = null
 
@@ -186,40 +176,22 @@ class ButtonsCustomizerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(ui)
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.setTitle(R.string.edit_buttons)
-
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
-        }
-        ViewCompat.requestApplyInsets(toolbar)
-
         loadState()
         buildUi()
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        saveMenuItem = menu.add(Menu.NONE, MENU_SAVE_ID, Menu.NONE, "${getString(R.string.save)}")
-        saveMenuItem?.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
         updateSaveButtonState()
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        android.R.id.home -> {
-            finish()
-            true
+        setContent {
+            SettingsScaffold(
+                title = stringResource(R.string.edit_buttons),
+                onBack = { finish() },
+                actions = {
+                    TextButton(onClick = { saveConfig() }, enabled = saveEnabled) {
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            ) { padding ->
+                AndroidView(factory = { scrollView }, modifier = Modifier.padding(padding).fillMaxSize())
+            }
         }
-        MENU_SAVE_ID -> {
-            saveConfig()
-            true
-        }
-        else -> super.onOptionsItemSelected(item)
     }
 
     private fun loadState() {
@@ -965,7 +937,7 @@ class ButtonsCustomizerActivity : AppCompatActivity() {
     }
 
     private fun updateSaveButtonState() {
-        saveMenuItem?.isEnabled = items != originalItems
+        saveEnabled = items != originalItems
     }
 
     private val VIEW_TYPE_BUTTON_ITEM = 1

@@ -64,18 +64,46 @@ import java.util.Locale
 import java.util.regex.PatternSyntaxException
 import kotlin.coroutines.coroutineContext
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 class UpdateCheckActivity : AppCompatActivity() {
-    private lateinit var toolbar: Toolbar
-    private lateinit var mirrorsGroup: ChipGroup
-    private lateinit var latestVersionText: TextView
-    private lateinit var assetsView: RecyclerView
-    private lateinit var adapter: UpdateAssetAdapter
+    private var latestVersion by androidx.compose.runtime.mutableStateOf("")
+    private val adapter = UpdateAssetAdapter()
     private lateinit var downloadManager: DownloadManager
 
     private val downloadStates = linkedMapOf<String, AssetUiState>()
     private val manualDownloadJobs = mutableMapOf<String, Job>()
-    private var selectedMirrorId: String? = null
-    private var mirrors: List<MirrorRule> = emptyList()
+    private var selectedMirrorId by androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var mirrors by androidx.compose.runtime.mutableStateOf<List<MirrorRule>>(emptyList())
 
     // Per-download speed sampling for the DownloadManager polling path:
     // actual elapsed time + EMA smoothing, so the displayed rate doesn't
@@ -128,31 +156,8 @@ class UpdateCheckActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(R.layout.activity_update_check)
-        toolbar = findViewById(R.id.toolbar)
-        toolbar.backgroundColor = styledColor(android.R.attr.colorPrimary)
-        toolbar.elevation = dp(4f)
-        mirrorsGroup = findViewById(R.id.mirrorChipGroup)
-        latestVersionText = findViewById(R.id.latestVersionText)
-        assetsView = findViewById(R.id.assetsRecycler)
         downloadManager = getSystemService(DownloadManager::class.java)
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = getString(R.string.update_page_title)
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
-        }
-        ViewCompat.requestApplyInsets(toolbar)
-
-        adapter = UpdateAssetAdapter(
-            onItemClick = { onAssetClicked(it) },
-            onActionClick = { onAssetActionClicked(it) }
-        )
-        assetsView.layoutManager = LinearLayoutManager(this)
-        assetsView.adapter = adapter
+        setContent { Screen() }
 
         if (requiresSharedReadPermission() && !hasSharedReadPermission()) {
             sharedReadPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -174,27 +179,8 @@ class UpdateCheckActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.menu_update_check, menu)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            android.R.id.home -> {
-                finish()
-                true
-            }
-            R.id.action_update_hosts -> {
-                startActivity(Intent(this, UpdateHostsSettingsActivity::class.java))
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
-    }
-
     private fun refreshLatestRelease() {
-        latestVersionText.text = getString(R.string.update_checking)
+        latestVersion = getString(R.string.update_checking)
         lifecycleScope.launch {
             try {
                 val release = UpdateRepository.fetchLatestRelease(this@UpdateCheckActivity)
@@ -216,7 +202,7 @@ class UpdateCheckActivity : AppCompatActivity() {
                 }
                 val displayVersion = versionFromAsset
                     ?: release.tagName.ifBlank { release.releaseName }
-                latestVersionText.text = getString(
+                latestVersion = getString(
                     R.string.update_latest_version_line,
                     displayVersion,
                     newBadge
@@ -239,7 +225,7 @@ class UpdateCheckActivity : AppCompatActivity() {
                 adapter.setReleaseNotes(notes)
             } catch (t: Throwable) {
                 Timber.w(t, "Failed to fetch release")
-                latestVersionText.text = getString(R.string.update_failed_to_fetch)
+                latestVersion = getString(R.string.update_failed_to_fetch)
                 adapter.setReleaseNotes("")
                 Toast.makeText(
                     this@UpdateCheckActivity,
@@ -257,44 +243,137 @@ class UpdateCheckActivity : AppCompatActivity() {
             selectedMirrorId = null
             UpdatePrefs.saveSelectedMirrorId(this, null)
         }
-        renderMirrorChips()
     }
 
-    private fun renderMirrorChips() {
-        mirrorsGroup.removeAllViews()
-        val originalChip = Chip(this).apply {
-            text = getString(R.string.update_mirror_original)
-            isCheckable = true
-            isChecked = selectedMirrorId == null
-            setOnClickListener {
-                selectedMirrorId = null
-                UpdatePrefs.saveSelectedMirrorId(this@UpdateCheckActivity, null)
-                renderMirrorChips()
-            }
-        }
-        mirrorsGroup.addView(originalChip)
-        mirrors.forEach { mirror ->
-            val chip = Chip(this).apply {
-                text = mirror.name
-                isCheckable = true
-                isChecked = selectedMirrorId == mirror.id
-                setOnClickListener {
-                    selectedMirrorId = if (selectedMirrorId == mirror.id) null else mirror.id
-                    UpdatePrefs.saveSelectedMirrorId(this@UpdateCheckActivity, selectedMirrorId)
-                    renderMirrorChips()
-                }
-                setOnLongClickListener {
-                    openMirrorEditor(mirror.id)
-                    true
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @androidx.compose.runtime.Composable
+    private fun Screen() {
+        var menuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        SettingsScaffold(
+            title = stringResource(R.string.update_page_title),
+            onBack = { finish() },
+            actions = {
+                IconButton(onClick = { menuOpen = true }) { Text("⋮") }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.update_hosts_settings_title)) },
+                        onClick = {
+                            menuOpen = false
+                            startActivity(Intent(this@UpdateCheckActivity, UpdateHostsSettingsActivity::class.java))
+                        }
+                    )
                 }
             }
-            mirrorsGroup.addView(chip)
+        ) { padding ->
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(padding).fillMaxSize()
+            ) {
+                item {
+                    Text(latestVersion, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) {
+                        MirrorChip(stringResource(R.string.update_mirror_original), selectedMirrorId == null, onClick = {
+                            selectedMirrorId = null
+                            UpdatePrefs.saveSelectedMirrorId(this@UpdateCheckActivity, null)
+                        })
+                        mirrors.forEach { mirror ->
+                            MirrorChip(mirror.name, selectedMirrorId == mirror.id,
+                                onClick = {
+                                    selectedMirrorId = if (selectedMirrorId == mirror.id) null else mirror.id
+                                    UpdatePrefs.saveSelectedMirrorId(this@UpdateCheckActivity, selectedMirrorId)
+                                },
+                                onLongClick = { openMirrorEditor(mirror.id) })
+                        }
+                        MirrorChip("+", false, onClick = { openMirrorEditor(null) })
+                    }
+                }
+                items(adapter.items.size, key = { adapter.items[it].asset.browserDownloadUrl }) { index ->
+                    AssetRow(adapter.items[index])
+                }
+                if (adapter.releaseNotesText.isNotBlank()) {
+                    item {
+                        val color = MaterialTheme.colorScheme.onSurface.toArgb()
+                        AndroidView(
+                            factory = { ctx ->
+                                TextView(ctx).apply {
+                                    movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                                    linksClickable = true
+                                }
+                            },
+                            update = { it.text = adapter.releaseNotesText; it.setTextColor(color) },
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                        )
+                    }
+                }
+            }
         }
-        mirrorsGroup.addView(Chip(this).apply {
-            text = "+"
-            isCheckable = false
-            setOnClickListener { openMirrorEditor(null) }
-        })
+    }
+
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    @androidx.compose.runtime.Composable
+    private fun MirrorChip(label: String, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        ) {
+            Text(label, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun AssetRow(item: AssetUiState) {
+        val container = when (item.status) {
+            AssetStatus.IDLE -> MaterialTheme.colorScheme.surfaceContainer
+            AssetStatus.DOWNLOADING -> MaterialTheme.colorScheme.secondaryContainer
+            AssetStatus.FINISHED -> MaterialTheme.colorScheme.tertiaryContainer
+            AssetStatus.FAILED, AssetStatus.CANCELED -> MaterialTheme.colorScheme.errorContainer
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = container,
+            modifier = Modifier.fillMaxWidth().clickable { onAssetClicked(item) }
+        ) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(item.asset.name, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        when (item.status) {
+                            AssetStatus.IDLE -> stringResource(R.string.update_asset_size, formatSize(item.asset.sizeBytes))
+                            AssetStatus.DOWNLOADING -> stringResource(R.string.update_asset_progress, item.progressPercent, formatSize(item.speedBytesPerSec) + "/s")
+                            AssetStatus.FINISHED -> stringResource(R.string.update_asset_finished)
+                            AssetStatus.FAILED -> item.error ?: stringResource(R.string.update_asset_failed)
+                            AssetStatus.CANCELED -> stringResource(R.string.update_asset_canceled)
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (item.status == AssetStatus.DOWNLOADING) {
+                        LinearProgressIndicator(
+                            progress = { item.progressPercent / 100f },
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                        )
+                    }
+                }
+                if (item.status == AssetStatus.DOWNLOADING || item.status == AssetStatus.FINISHED) {
+                    IconButton(onClick = { onAssetActionClicked(item) }) {
+                        Text(if (item.status == AssetStatus.DOWNLOADING) "🗑" else "✅")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes <= 0) return "0 B"
+        val units = arrayOf("B", "KB", "MB", "GB")
+        var value = bytes.toDouble()
+        var i = 0
+        while (value >= 1024 && i < units.lastIndex) { value /= 1024.0; i++ }
+        return String.format(Locale.US, "%.1f %s", value, units[i])
     }
 
     private fun openMirrorEditor(mirrorId: String?) {

@@ -49,6 +49,21 @@ import java.io.Serializable
 import java.util.Arrays
 import java.util.LinkedHashMap
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.viewinterop.AndroidView
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 class KeyEditorActivity : AppCompatActivity() {
 
     private data class ThemeColorToken(
@@ -67,15 +82,6 @@ class KeyEditorActivity : AppCompatActivity() {
         val supportedTypes: Set<String>? = null
     )
 
-    private val toolbar by lazy {
-        Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-            setSubtitleTextAppearance(context, android.R.style.TextAppearance_Small)
-            setSubtitleTextColor(styledColor(android.R.attr.textColorSecondary))
-        }
-    }
-
     private val contentContainer by lazy {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -93,7 +99,6 @@ class KeyEditorActivity : AppCompatActivity() {
     private val rootView by lazy {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(toolbar, LinearLayout.LayoutParams(matchParent, wrapContent))
             addView(scrollView, LinearLayout.LayoutParams(matchParent, 0).apply { weight = 1f })
         }
     }
@@ -158,8 +163,9 @@ class KeyEditorActivity : AppCompatActivity() {
     private var macroLongPressStepsData: List<Any> = emptyList()
     private var nonMacroSwipeStepsData: List<Any> = emptyList()
     private var macroEditCallback: ((List<Any>) -> Unit)? = null
-    private var saveMenuItem: MenuItem? = null
-    private var deleteMenuItem: MenuItem? = null
+    private var saveEnabled by androidx.compose.runtime.mutableStateOf(false)
+    private var titleState by androidx.compose.runtime.mutableStateOf("")
+    private var subtitleState by androidx.compose.runtime.mutableStateOf("")
     private var baselineKeySnapshot: String = ""
     private val editableColorFields = listOf(
         EditableColorField(
@@ -256,54 +262,31 @@ class KeyEditorActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(rootView)
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-
         readIntentExtras()
         baselineKeySnapshot = snapshotOf(keyData)
 
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
-        }
-        ViewCompat.requestApplyInsets(toolbar)
-
-        buildForm()
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        if (keyIndex != null || (composeOverrideEditorMode && hasInitialComposeOverride)) {
-            deleteMenuItem = menu.add(Menu.NONE, MENU_DELETE_ID, 1, getString(R.string.delete)).apply {
-                setIcon(android.R.drawable.ic_menu_delete)
-                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        rootView.hashCode() // build the view tree eagerly
+        setContent {
+            SettingsScaffold(
+                title = titleState,
+                subtitle = subtitleState,
+                onBack = { finish() },
+                actions = {
+                    if (keyIndex != null || (composeOverrideEditorMode && hasInitialComposeOverride)) {
+                        IconButton(onClick = { confirmDelete() }) {
+                            Icon(painterResource(R.drawable.ic_baseline_delete_24), null)
+                        }
+                    }
+                    TextButton(onClick = { saveAndFinish() }, enabled = saveEnabled) {
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            ) { padding ->
+                AndroidView(factory = { rootView }, modifier = Modifier.padding(padding).fillMaxSize())
             }
         }
 
-        saveMenuItem = menu.add(Menu.NONE, MENU_SAVE_ID, 2, getString(R.string.save)).apply {
-            setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-        }
-
-        updateActionButtonState()
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        android.R.id.home -> {
-            finish()
-            true
-        }
-        MENU_SAVE_ID -> {
-            saveAndFinish()
-            true
-        }
-        MENU_DELETE_ID -> {
-            confirmDelete()
-            true
-        }
-        else -> super.onOptionsItemSelected(item)
+        buildForm()
     }
 
     private fun readIntentExtras() {
@@ -339,12 +322,8 @@ class KeyEditorActivity : AppCompatActivity() {
 
         val titleRes = if (keyIndex != null) R.string.edit else R.string.text_keyboard_layout_add_key
         val customTitle = intent.getStringExtra(EXTRA_TITLE_OVERRIDE)
-        if (customTitle.isNullOrBlank()) {
-            supportActionBar?.setTitle(titleRes)
-        } else {
-            supportActionBar?.title = customTitle
-        }
-        toolbar.subtitle = currentSubModeLabel?.takeIf { isEditingSubModeLayout }
+        titleState = if (customTitle.isNullOrBlank()) getString(titleRes) else customTitle
+        subtitleState = currentSubModeLabel?.takeIf { isEditingSubModeLayout }.orEmpty()
     }
 
     private fun buildForm() {
@@ -1270,9 +1249,7 @@ class KeyEditorActivity : AppCompatActivity() {
 
     private fun updateActionButtonState() {
         val changed = hasChanges()
-        saveMenuItem?.isEnabled = changed
-        saveMenuItem?.title = getString(R.string.save)
-        saveMenuItem?.icon?.alpha = if (changed) 255 else 120
+        saveEnabled = changed
     }
 
     private fun hasChanges(): Boolean {

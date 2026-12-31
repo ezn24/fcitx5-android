@@ -100,6 +100,19 @@ import splitties.views.textAppearance
 import splitties.views.topPadding
 import java.io.File
 
+import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.viewinterop.AndroidView
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 class CustomThemeActivity : AppCompatActivity() {
     sealed interface BackgroundResult : Parcelable {
         @Parcelize
@@ -123,13 +136,6 @@ class CustomThemeActivity : AppCompatActivity() {
 
         override fun parseResult(resultCode: Int, intent: Intent?): BackgroundResult? =
             intent?.parcelable(RESULT)
-    }
-
-    private val toolbar by lazy {
-        view(::Toolbar) {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-        }
     }
 
     private lateinit var previewUi: KeyboardPreviewUi
@@ -233,7 +239,7 @@ class CustomThemeActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
                 theme = theme.copy(name = newName)
-                supportActionBar?.title = toThemeLabel(newName)
+                titleState = toThemeLabel(newName)
                 applyThemePreview(theme)
                 refreshSaveButtonState()
                 dialog.dismiss()
@@ -319,7 +325,7 @@ class CustomThemeActivity : AppCompatActivity() {
 
     private fun updatePreviewScale() {
         if (!::previewUi.isInitialized) return
-        val contentHeight = ui.height - toolbar.height
+        val contentHeight = ui.height
         val currentHeight = previewUi.intrinsicHeight
         if (contentHeight <= 0 || currentHeight <= 0 || previewScale <= 0f) return
         val baseHeight = (currentHeight / previewScale).toInt().coerceAtLeast(1)
@@ -870,14 +876,10 @@ class CustomThemeActivity : AppCompatActivity() {
 
     private val ui by lazy {
         constraintLayout {
-            add(toolbar, lParams(matchParent, wrapContent) {
-                topOfParent()
-                centerHorizontally()
-            })
             // Wrapper to center the preview UI horizontally
             val previewWrapper = FrameLayout(this@CustomThemeActivity)
             add(previewWrapper, lParams(matchConstraints, wrapContent) {
-                below(toolbar)
+                topOfParent()
                 centerHorizontally()
             })
             previewWrapper.addView(previewUi.root, FrameLayout.LayoutParams(wrapContent, wrapContent).apply {
@@ -903,7 +905,8 @@ class CustomThemeActivity : AppCompatActivity() {
     private var originalThemeName: String? = null
     private var backgroundControlsBound = false
     private var suppressVariantSwitchCallback = false
-    private var saveMenuItem: MenuItem? = null
+    private var saveEnabled by androidx.compose.runtime.mutableStateOf(false)
+    private var titleState by androidx.compose.runtime.mutableStateOf("")
 
     private fun effectiveThemeForDirtyCheck(): Theme.Custom {
         val bg = theme.backgroundImage ?: return theme
@@ -926,8 +929,7 @@ class CustomThemeActivity : AppCompatActivity() {
 
     private fun refreshSaveButtonState() {
         val enabled = hasUnsavedChanges()
-        saveMenuItem?.isEnabled = enabled
-        saveMenuItem?.icon?.alpha = if (enabled) 255 else 90
+        saveEnabled = enabled
     }
 
     private class BackgroundStates {
@@ -1179,25 +1181,30 @@ class CustomThemeActivity : AppCompatActivity() {
             theme = ThemePreset.TransparentDark.deriveCustomBackground(n, c.path, s.path)
         }
         previewUi = KeyboardPreviewUi(this, theme)
-        enableEdgeToEdge()
-        ViewCompat.setOnApplyWindowInsetsListener(ui) { _, windowInsets ->
-            val statusBars = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
-            val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            ui.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                leftMargin = navBars.left
-                rightMargin = navBars.right
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        ui.hashCode() // build the view tree eagerly (setContentView used to do this)
+        titleState = toThemeLabel(theme.name)
+        setContent {
+            SettingsScaffold(
+                title = titleState,
+                onBack = { cancel() },
+                actions = {
+                    if (!newCreated) {
+                        IconButton(onClick = { promptDelete() }) {
+                            Icon(painterResource(R.drawable.ic_baseline_delete_24), null, tint = androidx.compose.ui.graphics.Color(color(R.color.red_400)))
+                        }
+                    }
+                    IconButton(onClick = { promptRenameTheme() }) {
+                        Icon(painterResource(R.drawable.ic_baseline_edit_24), null)
+                    }
+                    IconButton(onClick = { done() }, enabled = saveEnabled) {
+                        Icon(painterResource(R.drawable.ic_baseline_check_24), null)
+                    }
+                }
+            ) { padding ->
+                AndroidView(factory = { ui }, modifier = Modifier.padding(padding).fillMaxSize())
             }
-            toolbar.topPadding = statusBars.top
-            scrollView.bottomPadding = navBars.bottom
-            ui.post { updatePreviewScale() }
-            windowInsets
         }
-        // show Activity label on toolbar
-        setSupportActionBar(toolbar)
-        // show back button
-        supportActionBar!!.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = toThemeLabel(theme.name)
-        setContentView(ui)
         bindBackgroundControls()
         registerLayoutChangeObserver()
         applyThemePreview(theme)
@@ -1389,32 +1396,6 @@ class CustomThemeActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        if (!newCreated) {
-            val iconTint = color(R.color.red_400)
-            menu.item(R.string.save, R.drawable.ic_baseline_delete_24, iconTint, true) {
-                promptDelete()
-            }
-        }
-        val iconTint = styledColor(android.R.attr.colorControlNormal)
-        menu.item(R.string.theme_name, R.drawable.ic_baseline_edit_24, iconTint, true) {
-            promptRenameTheme()
-        }
-        saveMenuItem = menu.item(R.string.save, R.drawable.ic_baseline_check_24, iconTint, true) {
-            done()
-        }
-        refreshSaveButtonState()
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem) = when (item.itemId) {
-        android.R.id.home -> {
-            cancel()
-            true
-        }
-        else -> super.onOptionsItemSelected(item)
     }
 
     override fun onDestroy() {

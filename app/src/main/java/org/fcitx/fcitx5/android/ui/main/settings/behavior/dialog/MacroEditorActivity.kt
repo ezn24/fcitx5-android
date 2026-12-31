@@ -44,6 +44,21 @@ import splitties.views.dsl.core.wrapContent
  * Supports editing arbitrary down/up/tap/text combinations
  * Layout is similar to TextKeyboardLayoutEditorActivity
  */
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.viewinterop.AndroidView
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 class MacroEditorActivity : AppCompatActivity() {
 
     data class MacroStepData(
@@ -56,13 +71,6 @@ class MacroEditorActivity : AppCompatActivity() {
         var keyType: String = "fcitx",
         var code: String = ""
     )
-
-    private val toolbar by lazy {
-        Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-        }
-    }
 
     private val stepsRecyclerView by lazy {
         RecyclerView(this).apply {
@@ -96,7 +104,8 @@ class MacroEditorActivity : AppCompatActivity() {
     // Save original data for comparison
     private var originalSteps: List<Map<*, *>>? = null
     private var hasChanges = false
-    private var saveMenuItem: MenuItem? = null
+    private var saveEnabled by androidx.compose.runtime.mutableStateOf(false)
+    private var titleState by androidx.compose.runtime.mutableStateOf("")
 
     private fun normalizeLayerMode(raw: String?): String {
         return when (raw?.lowercase()) {
@@ -633,17 +642,24 @@ class MacroEditorActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
         
-        container.addView(toolbar)
         container.addView(stepsRecyclerView)
         container.addView(addStepButton)
-        
-        setContentView(container)
-        
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        // Set title based on event type
+
         val eventType = intent.getStringExtra(EXTRA_EVENT_TYPE) ?: "Tap Event"
-        supportActionBar?.title = getString(R.string.macro_editor_title, eventType)
+        titleState = getString(R.string.macro_editor_title, eventType)
+        setContent {
+            SettingsScaffold(
+                title = titleState,
+                onBack = { finish() },
+                actions = {
+                    TextButton(onClick = { saveAndFinish() }, enabled = saveEnabled) {
+                        Text(stringResource(R.string.macro_editor_confirm))
+                    }
+                }
+            ) { padding ->
+                AndroidView(factory = { container }, modifier = Modifier.padding(padding).fillMaxSize())
+            }
+        }
 
         // Receive macro data
         availableLayoutTargets = intent.getStringArrayListExtra(EXTRA_LAYOUT_TARGETS)?.toList() ?: emptyList()
@@ -678,13 +694,6 @@ class MacroEditorActivity : AppCompatActivity() {
         stepsRecyclerView.setPadding(0, 0, 0, dp(16))
         stepsRecyclerView.clipToPadding = false
 
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
-        }
-        ViewCompat.requestApplyInsets(toolbar)
     }
 
     /**
@@ -1053,31 +1062,7 @@ class MacroEditorActivity : AppCompatActivity() {
     private fun updateSaveButtonState() {
         hasChanges = isStepsChanged()
         // Update menu button enabled state
-        saveMenuItem?.isEnabled = hasChanges
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(Menu.NONE, 1, Menu.NONE, R.string.macro_editor_confirm)
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        // Save menu item reference
-        saveMenuItem = menu.findItem(1)
-        // Initialize button state
-        updateSaveButtonState()
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            android.R.id.home -> {
-                finish()
-                true
-            }
-            1 -> {
-                saveAndFinish()
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
+        saveEnabled = hasChanges
     }
 
     inner class StepsAdapter : RecyclerView.Adapter<StepViewHolder>() {

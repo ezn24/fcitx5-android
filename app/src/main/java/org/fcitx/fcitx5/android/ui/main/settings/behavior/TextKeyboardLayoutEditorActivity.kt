@@ -86,16 +86,22 @@ import splitties.views.dsl.core.matchParent
 import splitties.views.dsl.core.wrapContent
 import java.io.File
 
-class TextKeyboardLayoutEditorActivity : AppCompatActivity() {
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.viewinterop.AndroidView
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
 
-    private val toolbar by lazy {
-        Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-            setSubtitleTextAppearance(context, android.R.style.TextAppearance_Small)
-            setSubtitleTextColor(styledColor(android.R.attr.textColorSecondary))
-        }
-    }
+class TextKeyboardLayoutEditorActivity : AppCompatActivity() {
 
     private val previewKeyboardContainer by lazy {
         FrameLayout(this).apply {
@@ -188,10 +194,6 @@ class TextKeyboardLayoutEditorActivity : AppCompatActivity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(
-                toolbar,
-                LinearLayout.LayoutParams(matchParent, wrapContent)
-            )
-            addView(
                 previewKeyboardContainer,
                 LinearLayout.LayoutParams(matchParent, wrapContent)
             )
@@ -203,7 +205,7 @@ class TextKeyboardLayoutEditorActivity : AppCompatActivity() {
     }
 
     private fun updateToolbarSubtitle() {
-        toolbar.subtitle = currentEditingSubtitle()
+        subtitleState = currentEditingSubtitle()?.toString().orEmpty()
     }
 
     private fun resolvePreviewLabel(): String? =
@@ -435,7 +437,8 @@ class TextKeyboardLayoutEditorActivity : AppCompatActivity() {
             updateToolbarSubtitle()
         }
     private var lastEditingTarget: String? = null
-    private var saveMenuItem: MenuItem? = null
+    private var saveEnabled by androidx.compose.runtime.mutableStateOf(false)
+    private var subtitleState by androidx.compose.runtime.mutableStateOf("")
     private val qrChunkCollector = QrChunkCollector()
 
     // 缓存 IMEs 用于 spinner 显示
@@ -463,18 +466,42 @@ class TextKeyboardLayoutEditorActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(ui)
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.setTitle(R.string.edit_text_keyboard_layout)
-
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
+        ui.hashCode() // build the view tree eagerly
+        setContent {
+            var menuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            SettingsScaffold(
+                title = stringResource(R.string.edit_text_keyboard_layout),
+                subtitle = subtitleState,
+                onBack = { attemptExit() },
+                actions = {
+                    TextButton(onClick = { saveLayout() }, enabled = saveEnabled) {
+                        Text(stringResource(R.string.save))
+                    }
+                    IconButton(onClick = { menuOpen = true }) { Text("⋮") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        @androidx.compose.runtime.Composable fun item(label: Int, action: () -> Unit) = DropdownMenuItem(
+                            text = { Text(getString(label)) },
+                            onClick = { menuOpen = false; action() }
+                        )
+                        item(R.string.text_keyboard_layout_file_switch) {
+                            if (hasChanges()) confirmSwitchLayoutFile() else openSwitchLayoutFileDialog()
+                        }
+                        item(R.string.text_keyboard_layout_file_create) {
+                            if (hasChanges()) confirmCreateLayoutFile() else openCreateLayoutFileDialog()
+                        }
+                        item(R.string.text_keyboard_layout_file_rename) { openRenameLayoutFileDialog() }
+                        item(R.string.text_keyboard_layout_file_delete) { confirmDeleteCurrentLayoutFile() }
+                        item(R.string.text_keyboard_layout_layout_height_override) { openLayoutHeightOverrideDialog() }
+                        item(R.string.text_keyboard_layout_aux_bar) { openAuxBarDialog() }
+                        item(R.string.text_keyboard_layout_qr_export) { exportLayoutAsQrLongImage() }
+                        item(R.string.text_keyboard_layout_qr_import_scan) { startCameraScanImport() }
+                        item(R.string.text_keyboard_layout_qr_import_image) { pickImageLauncher.launch("image/*") }
+                    }
+                }
+            ) { padding ->
+                AndroidView(factory = { ui }, modifier = Modifier.padding(padding).fillMaxSize())
+            }
         }
-        ViewCompat.requestApplyInsets(toolbar)
 
         // 初始化子模式管理器（必须在 loadState 之前）
         subModeManager = SubModeManager(fcitxConnection, allImesFromJson, dataManager.entries)
@@ -509,87 +536,6 @@ class TextKeyboardLayoutEditorActivity : AppCompatActivity() {
     override fun onDestroy() {
         runCatching { FcitxDaemon.disconnect(FCITX_CONNECTION_NAME) }
         super.onDestroy()
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        saveMenuItem = menu.add(Menu.NONE, MENU_SAVE_ID, Menu.NONE, "${getString(R.string.save)}")
-        saveMenuItem?.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-        menu.add(Menu.NONE, MENU_LAYOUT_FILE_SWITCH_ID, Menu.NONE, getString(R.string.text_keyboard_layout_file_switch))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_LAYOUT_FILE_CREATE_ID, Menu.NONE, getString(R.string.text_keyboard_layout_file_create))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_LAYOUT_FILE_RENAME_ID, Menu.NONE, getString(R.string.text_keyboard_layout_file_rename))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_LAYOUT_FILE_DELETE_ID, Menu.NONE, getString(R.string.text_keyboard_layout_file_delete))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_LAYOUT_HEIGHT_OVERRIDE_ID, Menu.NONE, getString(R.string.text_keyboard_layout_layout_height_override))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_LAYOUT_AUX_BAR_ID, Menu.NONE, getString(R.string.text_keyboard_layout_aux_bar))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_QR_EXPORT_ID, Menu.NONE, getString(R.string.text_keyboard_layout_qr_export))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_QR_IMPORT_SCAN_ID, Menu.NONE, getString(R.string.text_keyboard_layout_qr_import_scan))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_QR_IMPORT_IMAGE_ID, Menu.NONE, getString(R.string.text_keyboard_layout_qr_import_image))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        updateSaveButtonState()
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        android.R.id.home -> {
-            attemptExit()
-            true
-        }
-        MENU_SAVE_ID -> {
-            saveLayout()
-            true
-        }
-        MENU_LAYOUT_FILE_SWITCH_ID -> {
-            if (hasChanges()) {
-                confirmSwitchLayoutFile()
-            } else {
-                openSwitchLayoutFileDialog()
-            }
-            true
-        }
-        MENU_LAYOUT_FILE_CREATE_ID -> {
-            if (hasChanges()) {
-                confirmCreateLayoutFile()
-            } else {
-                openCreateLayoutFileDialog()
-            }
-            true
-        }
-        MENU_LAYOUT_FILE_RENAME_ID -> {
-            openRenameLayoutFileDialog()
-            true
-        }
-        MENU_LAYOUT_FILE_DELETE_ID -> {
-            confirmDeleteCurrentLayoutFile()
-            true
-        }
-        MENU_LAYOUT_HEIGHT_OVERRIDE_ID -> {
-            openLayoutHeightOverrideDialog()
-            true
-        }
-        MENU_LAYOUT_AUX_BAR_ID -> {
-            openAuxBarDialog()
-            true
-        }
-        MENU_QR_EXPORT_ID -> {
-            exportLayoutAsQrLongImage()
-            true
-        }
-        MENU_QR_IMPORT_SCAN_ID -> {
-            startCameraScanImport()
-            true
-        }
-        MENU_QR_IMPORT_IMAGE_ID -> {
-            pickImageLauncher.launch("image/*")
-            true
-        }
-        else -> super.onOptionsItemSelected(item)
     }
 
     @Deprecated("Use onBackPressedDispatcher.dispatchOnBackPressed() when available", ReplaceWith("super.onBackPressed()"))
@@ -2850,15 +2796,7 @@ class TextKeyboardLayoutEditorActivity : AppCompatActivity() {
     private fun hasChanges(): Boolean = dataManager.hasChanges()
 
     private fun updateSaveButtonState() {
-        saveMenuItem?.let { menuItem ->
-            if (hasChanges()) {
-                menuItem.isEnabled = true
-                menuItem.title = getString(R.string.save)
-            } else {
-                menuItem.isEnabled = false
-                menuItem.title = getString(R.string.save)
-            }
-        }
+        saveEnabled = hasChanges()
     }
 
     private fun exportLayoutAsQrLongImage() {
