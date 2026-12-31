@@ -8,6 +8,13 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import org.fcitx.fcitx5.android.ui.compose.FcitxSettingsTheme
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.Keep
@@ -42,7 +49,10 @@ class ThemeListFragment : Fragment() {
     private lateinit var exportLauncher: ActivityResultLauncher<String>
     private lateinit var shareImportManager: ThemeShareImportManager
 
-    private lateinit var themeListAdapter: ThemeListAdapter
+    private val themes = mutableStateListOf<Theme>()
+    private var activeName by mutableStateOf<String?>(null)
+    private var lightName by mutableStateOf<String?>(null)
+    private var darkName by mutableStateOf<String?>(null)
 
     private var followSystemDayNightTheme by ThemeManager.prefs.followSystemDayNightTheme
 
@@ -58,7 +68,8 @@ class ThemeListFragment : Fragment() {
     @Keep
     private val onThemeListChangeListener = ThemeManager.OnThemeListChangeListener { themes ->
         lifecycleScope.launch {
-            themeListAdapter.setThemes(themes)
+            this@ThemeListFragment.themes.clear()
+            this@ThemeListFragment.themes.addAll(themes)
             updateSelectedThemes()
         }
     }
@@ -185,14 +196,8 @@ class ThemeListFragment : Fragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        themeListAdapter = object : ThemeListAdapter() {
-            override fun onAddNewTheme() = addTheme()
-            override fun onSelectTheme(theme: Theme) = selectTheme(theme)
-            override fun onEditTheme(theme: Theme.Custom) = editTheme(theme)
-            override fun onEditMonetTheme(theme: Theme.Monet) = editMonetTheme(theme)
-            override fun onExportTheme(theme: Theme.Custom) = exportTheme(theme)
-        }
-        themeListAdapter.setThemes(ThemeManager.getAllThemes())
+        themes.clear()
+        themes.addAll(ThemeManager.getAllThemes())
         updateSelectedThemes()
         lifecycleScope.launch {
             val themes = withContext(Dispatchers.IO) {
@@ -200,9 +205,34 @@ class ThemeListFragment : Fragment() {
             }
             ThemeManager.refreshThemes(themes)
         }
-        return ResponsiveThemeListView(requireContext()).apply {
-            adapter = themeListAdapter
-            applyNavBarInsetsBottomPadding()
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                FcitxSettingsTheme {
+                    ThemeGrid(
+                        themes = themes,
+                        activeName = activeName,
+                        lightName = lightName,
+                        darkName = darkName,
+                        onAdd = ::addTheme,
+                        onSelect = ::selectTheme,
+                        onEdit = {
+                            when (it) {
+                                is Theme.Custom -> editTheme(it)
+                                is Theme.Monet -> editMonetTheme(it)
+                                else -> Unit
+                            }
+                        },
+                        onExport = {
+                            when (it) {
+                                is Theme.Custom -> exportTheme(it)
+                                is Theme.Monet -> exportTheme(it.toCustom())
+                                else -> Unit
+                            }
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -226,7 +256,9 @@ class ThemeListFragment : Fragment() {
             light = ThemeManager.prefs.lightModeTheme.getValue()
             dark = ThemeManager.prefs.darkModeTheme.getValue()
         }
-        themeListAdapter.setSelectedThemes(active, light, dark)
+        activeName = active.name
+        lightName = light?.name
+        darkName = dark?.name
     }
 
     private fun addTheme() {

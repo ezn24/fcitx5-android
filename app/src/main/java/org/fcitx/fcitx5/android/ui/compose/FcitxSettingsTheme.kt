@@ -12,6 +12,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 
 /** Material 3 colours that follow the system light/dark mode and, on Android 12+, wallpaper colours. */
@@ -26,4 +27,17 @@ fun FcitxSettingsTheme(content: @Composable () -> Unit) {
         else -> lightColorScheme()
     }
     MaterialTheme(colorScheme = colors, content = content)
+}
+
+/** Same palette as [FcitxSettingsTheme], for View code that needs a matching background. */
+fun android.content.Context.settingsSurfaceContainerArgb(): Int {
+    val dark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+    val colors = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
+    }
+    return colors.surfaceContainer.toArgb()
 }

@@ -15,8 +15,16 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
-import com.google.android.material.tabs.TabLayout
-import com.google.android.material.tabs.TabLayoutMediator
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.stringResource
+import org.fcitx.fcitx5.android.ui.compose.FcitxSettingsTheme
+import org.fcitx.fcitx5.android.ui.compose.settingsSurfaceContainerArgb
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
@@ -38,7 +46,7 @@ import splitties.views.dsl.core.wrapContent
 class ThemeFragment : Fragment() {
     private lateinit var previewUi: KeyboardPreviewUi
 
-    private lateinit var tabLayout: TabLayout
+    private lateinit var tabLayout: ComposeView
 
     private lateinit var viewPager: ViewPager2
 
@@ -64,7 +72,27 @@ class ThemeFragment : Fragment() {
             tag = "theme_preview_capture"
         }
 
-        tabLayout = TabLayout(this)
+        val tabState = mutableIntStateOf(0)
+        tabLayout = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                FcitxSettingsTheme {
+                    val titles = listOf(stringResource(R.string.theme), stringResource(R.string.configure))
+                    PrimaryTabRow(
+                        selectedTabIndex = tabState.intValue,
+                        containerColor = Color.Transparent
+                    ) {
+                        titles.forEachIndexed { index, title ->
+                            Tab(
+                                selected = tabState.intValue == index,
+                                onClick = { viewPager.currentItem = index },
+                                text = { Text(title) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         viewPager = ViewPager2(this).apply {
             adapter = object : FragmentStateAdapter(this@ThemeFragment) {
@@ -76,14 +104,11 @@ class ThemeFragment : Fragment() {
             }
         }
 
-        TabLayoutMediator(tabLayout, viewPager) { tab, position ->
-            tab.text = getString(
-                when (position) {
-                    0 -> R.string.theme
-                    else -> R.string.configure
-                }
-            )
-        }.attach()
+        viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                tabState.intValue = position
+            }
+        })
 
         val previewWrapper = constraintLayout {
             add(preview, lParams(wrapContent, wrapContent) {
@@ -95,7 +120,7 @@ class ThemeFragment : Fragment() {
                 centerHorizontally()
                 bottomOfParent()
             })
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
+            backgroundColor = settingsSurfaceContainerArgb()
             elevation = dp(4f)
         }
 
