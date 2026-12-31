@@ -58,9 +58,9 @@ fun SettingsGroupScopeHost(
 ) {
     val revision = rememberRevision(provider)
     val context = LocalContext.current
-    SettingsGroup(title) {
-        // Reading the revision makes the whole block re-run when a value (or enabled state) changes.
-        @Suppress("UNUSED_VARIABLE") val tick = revision
+    // The rows read plain (non-snapshot) preference values, so hand the group a version that
+    // changes with every preference change; it then recomposes but keeps its animation state.
+    SettingsGroup(title, version = revision) {
         provider.managedPreferencesUi
             .filter { keys == null || it.key in keys }
             .forEach { ui -> managedRow(provider, ui, hooks, context) }

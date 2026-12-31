@@ -70,10 +70,20 @@ class KeyboardGroupFragment : ManagedComposeFragment(AppPrefs.getInstance().keyb
 
     @Composable
     override fun ColumnScopeAfter() {
-        @Suppress("UNUSED_VARIABLE") val tick = version
+        // Rows below depend on preferences (e.g. split keyboard on/off): follow every change.
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            val keyboard = AppPrefs.getInstance().keyboard
+            // the provider holds listeners weakly; this reference keeps it alive until disposed
+            val listener = org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider.OnChangeListener {
+                refresh()
+            }
+            keyboard.registerOnChangeListener(listener)
+            onDispose { keyboard.unregisterOnChangeListener(listener) }
+        }
+        val ver = version
         val ctx = requireContext()
         when (group) {
-            GROUP_LAYOUT -> SettingsGroup {
+            GROUP_LAYOUT -> SettingsGroup(version = ver) {
                 row { shape ->
                     org.fcitx.fcitx5.android.ui.compose.SettingsRow(
                         shape = shape,
@@ -85,7 +95,7 @@ class KeyboardGroupFragment : ManagedComposeFragment(AppPrefs.getInstance().keyb
                     )
                 }
             }
-            GROUP_EDITORS -> SettingsGroup {
+            GROUP_EDITORS -> SettingsGroup(version = ver) {
                 action(stringResource(R.string.edit_fontset)) {
                     startActivity(Intent(ctx, FontsetEditorActivity::class.java))
                 }
@@ -108,7 +118,7 @@ class KeyboardGroupFragment : ManagedComposeFragment(AppPrefs.getInstance().keyb
                     webEditorBridgeSummary()
                 ) { toggleWebEditorBridge() }
             }
-            GROUP_TOOLBAR -> SettingsGroup {
+            GROUP_TOOLBAR -> SettingsGroup(version = ver) {
                 action(
                     stringResource(R.string.edit_buttons),
                     stringResource(R.string.edit_buttons_summary)

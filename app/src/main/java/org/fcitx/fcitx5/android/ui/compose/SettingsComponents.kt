@@ -4,7 +4,20 @@
  */
 package org.fcitx.fcitx5.android.ui.compose
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +73,8 @@ private val InnerCorner = 6.dp
 
 /** Collects the rows of one card group; each row receives the corner shape for its position. */
 class SettingsGroupScope {
+    /** Bumped by callers whose rows read plain (non-snapshot) values, so the group is rebuilt. */
+    internal var version = 0
     internal val rows = mutableListOf<@Composable (Shape) -> Unit>()
 
     fun row(content: @Composable (Shape) -> Unit) {
@@ -100,26 +115,49 @@ fun SettingsPage(content: @Composable ColumnScope.() -> Unit) {
 
 /** A titled group of rows drawn as separate rounded cards, large corners on the outside only. */
 @Composable
-fun SettingsGroup(title: String? = null, build: @Composable SettingsGroupScope.() -> Unit) {
+fun SettingsGroup(
+    title: String? = null,
+    /**
+     * Change this when the rows read values that are not Compose state (preferences, config).
+     * It is stored in the scope, so the compiler counts it as used and recomposes the group
+     * instead of skipping it, while row state (animations, dialogs) is kept.
+     */
+    version: Int = 0,
+    build: @Composable SettingsGroupScope.() -> Unit
+) {
     val scope = SettingsGroupScope()
+    scope.version = version
     scope.build()
     if (scope.rows.isEmpty()) return
-    if (title != null) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp)
-        )
-    } else {
-        Spacer(Modifier.height(8.dp))
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        val last = scope.rows.lastIndex
-        scope.rows.forEachIndexed { index, row ->
-            val top = if (index == 0) OuterCorner else InnerCorner
-            val bottom = if (index == last) OuterCorner else InnerCorner
-            row(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
+    // Plays once when the group first appears: a short fade and rise, so pages settle in.
+    val appear = remember { MutableTransitionState(false).apply { targetState = true } }
+    AnimatedVisibility(
+        visibleState = appear,
+        enter = fadeIn(tween(240)) + slideInVertically(tween(300)) { it / 12 }
+    ) {
+        Column {
+            if (title != null) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp)
+                )
+            } else {
+                Spacer(Modifier.height(8.dp))
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                // rows that appear, disappear or change height glide instead of jumping
+                modifier = Modifier.animateContentSize(spring(stiffness = 400f, dampingRatio = 0.8f))
+            ) {
+                val last = scope.rows.lastIndex
+                scope.rows.forEachIndexed { index, row ->
+                    val top = if (index == 0) OuterCorner else InnerCorner
+                    val bottom = if (index == last) OuterCorner else InnerCorner
+                    row(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
+                }
+            }
         }
     }
 }
@@ -137,17 +175,35 @@ fun SettingsRow(
     onLongClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    // the row sinks slightly while held and fades when disabled, both eased rather than snapped
+    val scale by animateFloatAsState(
+        if (pressed && enabled && onClick != null) 0.97f else 1f,
+        spring(stiffness = Spring.StiffnessMediumLow),
+        label = "row_press"
+    )
+    val dim by animateFloatAsState(if (enabled) 1f else 0.5f, tween(220), label = "row_enabled")
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (enabled) 1f else 0.5f)
+            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = dim }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .then(if (onClick != null && enabled) Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick) else Modifier)
+                .then(
+                    if (onClick != null && enabled) {
+                        Modifier.combinedClickable(
+                            interactionSource = interaction,
+                            indication = androidx.compose.material3.ripple(),
+                            onLongClick = onLongClick,
+                            onClick = onClick
+                        )
+                    } else Modifier
+                )
                 .defaultMinSize(minHeight = 52.dp)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
