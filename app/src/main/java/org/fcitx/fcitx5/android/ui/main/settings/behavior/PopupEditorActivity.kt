@@ -104,7 +104,7 @@ class PopupEditorActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
         loadState()
-        setContent { Screen() }
+        setContent { org.fcitx.fcitx5.android.ui.compose.FcitxSettingsTheme { Screen() } }
     }
 
     private fun loadState() {
@@ -161,266 +161,153 @@ class PopupEditorActivity : AppCompatActivity() {
         android.util.Log.e("PopupEditor", "Failed to read default popup preset", e)
     }.getOrDefault(emptyMap())
 
+    private class EditorTarget(val originalKey: String?)
+
+    private var dialogTarget by androidx.compose.runtime.mutableStateOf<EditorTarget?>(null)
+
     private fun openEditor(originalKey: String?) {
-        val currentKey = originalKey.orEmpty()
-        val values = entries[originalKey].orEmpty().toMutableList()
+        dialogTarget = EditorTarget(originalKey)
+    }
 
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(12)
-            setPadding(pad, pad, pad, pad)
+    /** Returns true when committed (dialog may close). */
+    private fun commitEditor(originalKey: String?, rawKey: String, values: List<String>): Boolean {
+        val newKey = rawKey.trim()
+        if (newKey.isEmpty()) {
+            showToast(getString(R.string.popup_editor_key_empty))
+            return false
         }
-
-        val keyLabel = TextView(this).apply {
-            text = getString(R.string.popup_editor_key)
-            textSize = 13f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
+        if (newKey != originalKey.orEmpty() && entries.containsKey(newKey)) {
+            showToast(getString(R.string.popup_editor_key_exists, newKey))
+            return false
         }
+        if (originalKey != null && originalKey != newKey) {
+            entries.remove(originalKey)
+        }
+        entries[newKey] = values.toMutableList()
+        updateSaveButtonState()
+        return true
+    }
 
-        var currentKeyValue = currentKey
-
-        val keyEdit = TextView(this@PopupEditorActivity).apply {
-            text = currentKeyValue.ifEmpty { getString(R.string.popup_editor_key_input_hint) }
-            textSize = 16f
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            gravity = android.view.Gravity.CENTER
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(styledColor(android.R.attr.colorPrimary))
-                setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                cornerRadius = dp(4).toFloat()
-            }
-            setOnClickListener {
-                val edit = EditText(this@PopupEditorActivity).apply {
-                    setText(currentKeyValue)
-                    setSelection(text.length)
-                    hint = getString(R.string.popup_editor_key_input_hint)
-                }
-                AlertDialog.Builder(this@PopupEditorActivity)
-                    .setTitle(R.string.popup_editor_key)
-                    .setView(edit)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        val newKey = edit.text.toString().trim()
-                        if (newKey.isNotEmpty()) {
-                            currentKeyValue = newKey
-                            text = newKey
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @androidx.compose.runtime.Composable
+    private fun EditorDialog(target: EditorTarget) {
+        var key by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(target.originalKey.orEmpty()) }
+        val values = androidx.compose.runtime.remember {
+            androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(entries[target.originalKey].orEmpty()) }
+        }
+        // null = closed, -1 = add, >= 0 = edit index
+        var promptIdx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { dialogTarget = null },
+            title = {
+                Text(androidx.compose.ui.res.stringResource(if (target.originalKey == null) R.string.add else R.string.edit))
+            },
+            text = {
+                androidx.compose.foundation.layout.Column(
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                ) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = key,
+                        onValueChange = { key = it },
+                        singleLine = true,
+                        label = { Text(androidx.compose.ui.res.stringResource(R.string.popup_editor_key)) },
+                        placeholder = { Text(androidx.compose.ui.res.stringResource(R.string.popup_editor_key_input_hint)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        androidx.compose.ui.res.stringResource(R.string.popup_editor_values),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
+                    ) {
+                        values.forEachIndexed { i, v ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                onClick = { promptIdx = i }
+                            ) {
+                                Text(v, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            onClick = { promptIdx = -1 }
+                        ) {
+                            Text(
+                                androidx.compose.ui.res.stringResource(R.string.popup_editor_add_candidate_button),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
                         }
                     }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
-        }
-
-        container.addView(keyLabel)
-        container.addView(keyEdit)
-
-        val valueLabel = TextView(this).apply {
-            text = "${getString(R.string.popup_editor_values)} (${getString(R.string.popup_editor_hint_click_edit_long_press_delete)})"
-            textSize = 13f
-            setPadding(0, dp(10), 0, 0)
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-        }
-        container.addView(valueLabel)
-
-        val candidatesFlow = DraggableFlowLayout(this)
-        container.addView(candidatesFlow, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            topMargin = dp(8)
-        })
-
-        // 构建候选词列表 - 只构建一次
-        fun buildCandidates() {
-            candidatesFlow.removeAllViews()
-            values.forEachIndexed { index, value ->
-                val candidateChip = TextView(this@PopupEditorActivity).apply {
-                    text = value
-                    textSize = 14f
-                    setPadding(dp(10), dp(5), dp(10), dp(5))
-                    gravity = android.view.Gravity.CENTER
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(styledColor(android.R.attr.colorButtonNormal))
-                        setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                        cornerRadius = dp(4).toFloat()
-                    }
-                    // 设置固定高度确保所有候选词高度一致
-                    // dp(40) 能容纳大多数特殊字符（阿拉伯文、梵文等），gravity=CENTER 确保文字垂直居中
-                    layoutParams = ViewGroup.MarginLayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        dp(40)
-                    ).apply {
-                        setMargins(dp(4), dp(4), dp(4), dp(4))
-                    }
-                    // 使用 tag 标记原始索引，用于拖拽结束后追踪
-                    tag = index
-                    setOnClickListener {
-                        EditText(this@PopupEditorActivity).apply {
-                            setText(value)
-                            setSelection(text.length)
-                        }.let { edit ->
-                            AlertDialog.Builder(this@PopupEditorActivity)
-                                .setTitle(R.string.edit)
-                                .setView(edit)
-                                .setPositiveButton(android.R.string.ok) { _, _ ->
-                                    val newValue = edit.text.toString().trim()
-                                    if (newValue.isNotEmpty()) {
-                                        values[index] = newValue
-                                        buildCandidates()
-                                    }
-                                }
-                                .setNegativeButton(android.R.string.cancel, null)
-                                .show()
-                        }
-                    }
-                    setOnLongClickListener {
-                        AlertDialog.Builder(this@PopupEditorActivity)
-                            .setTitle(R.string.delete)
-                            .setMessage(getString(R.string.popup_editor_delete_candidate_confirm, value))
-                            .setPositiveButton(R.string.delete) { _, _ ->
-                                values.removeAt(index)
-                                buildCandidates()
-                            }
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .show()
-                        true
-                    }
                 }
-                candidatesFlow.addView(candidateChip)
-            }
-
-            // 添加按钮 - 与候选词保持一致的高度和样式
-            val addChip = TextView(this@PopupEditorActivity).apply {
-                text = getString(R.string.popup_editor_add_candidate_button)
-                textSize = 14f
-                setPadding(dp(10), dp(5), dp(10), dp(5))  // 与候选词相同的 padding
-                gravity = android.view.Gravity.CENTER
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(styledColor(android.R.attr.colorPrimary))
-                    setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                    cornerRadius = dp(4).toFloat()
-                }
-                // 设置固定高度与候选词一致（dp(40) 能容纳特殊字符）
-                layoutParams = ViewGroup.MarginLayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(40)
-                ).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
-                }
-                setOnClickListener {
-                    EditText(this@PopupEditorActivity).apply {
-                        hint = getString(R.string.popup_editor_candidate_input_hint)
-                    }.let { edit ->
-                        AlertDialog.Builder(this@PopupEditorActivity)
-                            .setTitle(R.string.popup_editor_add_candidate)
-                            .setView(edit)
-                            .setPositiveButton(android.R.string.ok) { _, _ ->
-                                val newValue = edit.text.toString().trim()
-                                if (newValue.isNotEmpty()) {
-                                    values.add(newValue)
-                                    buildCandidates()
-                                }
-                            }
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .show()
-                    }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (commitEditor(target.originalKey, key, values)) dialogTarget = null
+                }) { Text(androidx.compose.ui.res.stringResource(android.R.string.ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { dialogTarget = null }) {
+                    Text(androidx.compose.ui.res.stringResource(android.R.string.cancel))
                 }
             }
-            candidatesFlow.addView(addChip)
-        }
-
-        buildCandidates()
-
-        // 设置拖拽监听器
-        candidatesFlow.onDragListener = object : DraggableFlowLayout.OnDragListener {
-            override fun onDragStarted(view: View, position: Int) {}
-
-            override fun onDragPositionChanged(from: Int, to: Int) {
-                // 不在这里更新数据，只在 onDragEnded 时根据最终位置更新
+        )
+        val idx = promptIdx
+        if (idx != null) {
+            var text by androidx.compose.runtime.remember(idx) {
+                androidx.compose.runtime.mutableStateOf(if (idx >= 0) values[idx] else "")
             }
-
-            override fun onDragMoved(view: View, rawX: Float, rawY: Float) {}
-
-            override fun onDragEnded(view: View, position: Int) {
-                // 等待 Drag 动画完成后重建 UI
-                candidatesFlow.postDelayed({
-                    // 根据 FlowLayout 中视图的最终顺序更新数据
-                    val newOrder = mutableListOf<String>()
-                    val addButtonText = getString(R.string.popup_editor_add_candidate_button)
-                    for (i in 0 until candidatesFlow.childCount) {
-                        val child = candidatesFlow.getChildAt(i)
-                        if (child is TextView) {
-                            val text = child.text.toString()
-                            // 跳过添加按钮
-                            if (text != addButtonText) {
-                                newOrder.add(text)
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { promptIdx = null },
+                title = {
+                    Text(androidx.compose.ui.res.stringResource(
+                        if (idx >= 0) R.string.edit else R.string.popup_editor_add_candidate
+                    ))
+                },
+                text = {
+                    androidx.compose.foundation.layout.Column {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            singleLine = true,
+                            placeholder = { Text(androidx.compose.ui.res.stringResource(R.string.popup_editor_candidate_input_hint)) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (idx >= 0) {
+                            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                TextButton(enabled = idx > 0, onClick = {
+                                    values.add(idx - 1, values.removeAt(idx)); promptIdx = null
+                                }) { Text("◀") }
+                                TextButton(enabled = idx < values.lastIndex, onClick = {
+                                    values.add(idx + 1, values.removeAt(idx)); promptIdx = null
+                                }) { Text("▶") }
+                                TextButton(onClick = {
+                                    values.removeAt(idx); promptIdx = null
+                                }) { Text(androidx.compose.ui.res.stringResource(R.string.delete)) }
                             }
                         }
                     }
-                    // 验证：新列表长度应该等于原列表长度，且内容相同（顺序可能不同）
-                    if (newOrder.size == values.size && 
-                        newOrder.groupingBy { it }.eachCount() == values.groupingBy { it }.eachCount()) {
-                        values.clear()
-                        values.addAll(newOrder)
-                        updateSaveButtonState()
-                    }
-                    buildCandidates()
-                }, 300)
-            }
-        }
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(if (originalKey == null) R.string.add else R.string.edit)
-            .setView(container)
-            .setPositiveButton(android.R.string.ok, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val newKey = currentKeyValue
-                if (newKey.isEmpty() || newKey == getString(R.string.popup_editor_key_input_hint)) {
-                    showToast(getString(R.string.popup_editor_key_empty))
-                    return@setOnClickListener
-                }
-                if (newKey != currentKey && entries.containsKey(newKey)) {
-                    showToast(getString(R.string.popup_editor_key_exists, newKey))
-                    return@setOnClickListener
-                }
-
-                val positionChanged = originalKey != null && originalKey != newKey
-                val oldPosition = if (positionChanged) {
-                    entries.keys.indexOf(originalKey)
-                } else {
-                    entries.keys.indexOf(newKey)
-                }
-
-                if (positionChanged) {
-                    entries.remove(originalKey)
-                }
-                entries[newKey] = values
-
-                // 通知 adapter 数据变化
-                adapter.let { adapter ->
-                    if (positionChanged && oldPosition >= 0) {
-                        // Key 改变：先删除旧位置，再插入新位置
-                        adapter.notifyItemRemoved(oldPosition)
-                        val newPosition = entries.keys.indexOf(newKey)
-                        adapter.notifyItemInserted(newPosition)
-                    } else if (originalKey == null) {
-                        // 新增条目
-                        val newPosition = entries.keys.indexOf(newKey)
-                        adapter.notifyItemInserted(newPosition)
-                    } else {
-                        // 仅值改变
-                        adapter.notifyItemChanged(oldPosition)
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val t = text.trim()
+                        if (t.isNotEmpty()) {
+                            if (idx >= 0) values[idx] = t else values.add(t)
+                        }
+                        promptIdx = null
+                    }) { Text(androidx.compose.ui.res.stringResource(android.R.string.ok)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { promptIdx = null }) {
+                        Text(androidx.compose.ui.res.stringResource(android.R.string.cancel))
                     }
                 }
-
-                updateSaveButtonState()
-                dialog.dismiss()
-            }
+            )
         }
-        dialog.show()
     }
 
     private fun confirmDelete(key: String) {
@@ -638,6 +525,7 @@ class PopupEditorActivity : AppCompatActivity() {
     @androidx.compose.runtime.Composable
     private fun Screen() {
         val rev = revision
+        dialogTarget?.let { EditorDialog(it) }
         var menuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         val keys = androidx.compose.runtime.remember(rev) { entries.keys.toList() }
         val dirty = androidx.compose.runtime.remember(rev) { hasChanges() }
