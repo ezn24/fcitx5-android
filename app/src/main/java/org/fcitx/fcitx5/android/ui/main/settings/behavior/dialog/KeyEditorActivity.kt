@@ -63,6 +63,33 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 
 class KeyEditorActivity : AppCompatActivity() {
 
@@ -82,29 +109,6 @@ class KeyEditorActivity : AppCompatActivity() {
         val supportedTypes: Set<String>? = null
     )
 
-    private val contentContainer by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(12)
-            setPadding(pad, pad, pad, pad)
-        }
-    }
-
-    private val scrollView by lazy {
-        ScrollView(this).apply {
-            addView(contentContainer, LinearLayout.LayoutParams(matchParent, wrapContent))
-        }
-    }
-
-    private val rootView by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(scrollView, LinearLayout.LayoutParams(matchParent, 0).apply { weight = 1f })
-        }
-    }
-
-    private val uiBuilder by lazy { KeyboardEditorUiBuilder(this) }
-
     private var rowIndex: Int = -1
     private var keyIndex: Int? = null
     private var isEditingSubModeLayout: Boolean = false
@@ -115,48 +119,15 @@ class KeyEditorActivity : AppCompatActivity() {
     private var composeOverrideEditorMode: Boolean = false
     private var hasInitialComposeOverride: Boolean = false
     private var availableLayoutTargets: List<String> = emptyList()
-    private var independentColor: Boolean = false
+    private var independentColor by androidx.compose.runtime.mutableStateOf(false)
     private var keyData: MutableMap<String, Any?> = mutableMapOf()
     private var keyColorOverrides: LinkedHashMap<String, Any?> = LinkedHashMap()
     private var inheritedBaseKeyColorData: MutableMap<String, Any?> = mutableMapOf()
     private var composeOverrideData: MutableMap<String, Any?>? = null
 
-    private lateinit var typeSpinner: Spinner
-    private lateinit var fieldsContainer: LinearLayout
-    private var selectedType: String = "AlphabetKey"
-
-    private var alphabetMainEdit: EditText? = null
-    private var alphabetAltEdit: EditText? = null
-    private var alphabetWeightEdit: EditText? = null
-    private var alphabetDisplayTextSimpleEdit: EditText? = null
-    private var alphabetDisplayTextModeSpecific = false
-    private var alphabetDisplayTextSimpleValue = ""
-    private val alphabetDisplayTextModeItems = mutableListOf<KeyboardEditorUiBuilder.DisplayTextItem>()
-    private val alphabetDisplayTextRowBindings = mutableListOf<KeyboardEditorUiBuilder.DisplayTextRowBinding>()
-
-    private var layoutSwitchLabelEdit: EditText? = null
-    private var layoutSwitchTargetSpinner: Spinner? = null
-    private var layoutSwitchWeightEdit: EditText? = null
-
-    private var numPadLabelEdit: EditText? = null
-    private var numPadSymSpinner: Spinner? = null
-
-    private var symbolLabelEdit: EditText? = null
-    private var symbolWeightEdit: EditText? = null
-
-    private var macroLabelEdit: EditText? = null
-    private var macroDisplayTextSimpleEdit: EditText? = null
-    private var macroDisplayTextModeSpecific = false
-    private var macroDisplayTextSimpleValue = ""
-    private val macroDisplayTextModeItems = mutableListOf<KeyboardEditorUiBuilder.DisplayTextItem>()
-    private val macroDisplayTextRowBindings = mutableListOf<KeyboardEditorUiBuilder.DisplayTextRowBinding>()
-    private var macroAltLabelEdit: EditText? = null
-    private var macroLongPressLabelEdit: EditText? = null
-    private var macroWeightEdit: EditText? = null
-
-    private var simpleWeightEdit: EditText? = null
-    private var rowHeightPercentEdit: EditText? = null
-    private var nonMacroSwipeLabelEdit: EditText? = null
+    private var selectedType by androidx.compose.runtime.mutableStateOf("AlphabetKey")
+    private var form by androidx.compose.runtime.mutableStateOf(KeyFormState())
+    private var rebuildTick by androidx.compose.runtime.mutableIntStateOf(0)
 
     private var macroTapStepsData: List<Any> = emptyList()
     private var macroSwipeStepsData: List<Any> = emptyList()
@@ -265,7 +236,7 @@ class KeyEditorActivity : AppCompatActivity() {
         readIntentExtras()
         baselineKeySnapshot = snapshotOf(keyData)
 
-        rootView.hashCode() // build the view tree eagerly
+        rebuildFields()
         setContent {
             SettingsScaffold(
                 title = titleState,
@@ -282,11 +253,9 @@ class KeyEditorActivity : AppCompatActivity() {
                     }
                 }
             ) { padding ->
-                AndroidView(factory = { rootView }, modifier = Modifier.padding(padding).fillMaxSize())
+                KeyFormScreen(padding)
             }
         }
-
-        buildForm()
     }
 
     private fun readIntentExtras() {
@@ -326,572 +295,464 @@ class KeyEditorActivity : AppCompatActivity() {
         subtitleState = currentSubModeLabel?.takeIf { isEditingSubModeLayout }.orEmpty()
     }
 
-    private fun buildForm() {
-        contentContainer.removeAllViews()
-        typeSpinner = uiBuilder.setupTypeSpinner(contentContainer, keyData)
-        if (lockTypeSelection) {
-            typeSpinner.isEnabled = false
-            typeSpinner.alpha = 0.6f
-        }
-        fieldsContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        contentContainer.addView(fieldsContainer)
+    // ------------------------------------------------------------------ form state
 
-        if (!lockTypeSelection) {
-            typeSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                    selectedType = KeyboardEditorUiBuilder.KEY_TYPES[position]
-                    rebuildFields()
-                    updateActionButtonState()
-                }
+    private fun weightText(): String = (keyData["weight"] as? Number)?.toString() ?: ""
 
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-            }
+    private fun macroStepsOf(action: Any?): List<Any> =
+        ((action as? Map<*, *>)?.get("macro") as? List<*>)?.filterNotNull() ?: emptyList()
+
+    private fun displayTextStateFromKeyData(): DisplayTextState {
+        var state = DisplayTextState()
+        initDisplayText(keyData, isEditingSubModeLayout, currentSubModeLabel) { modeSpecific, simpleValue, items ->
+            state = DisplayTextState(modeSpecific, simpleValue, items.map { it.mode to it.value })
         }
-
-        rebuildFields()
+        return state
     }
 
+    /** Re-initializes every field from [keyData] (the old View code rebuilt its widgets here). */
     private fun rebuildFields() {
-        fieldsContainer.clearFocus()
-        for (i in 0 until fieldsContainer.childCount) {
-            fieldsContainer.getChildAt(i).clearFocus()
+        val options = KeyboardEditorUiBuilder.NUMPAD_OPTIONS
+        val currentSym = when (val s = keyData["sym"]) {
+            is Number -> s.toInt()
+            is String -> LayoutJsonUtils.resolveKeysym(s) ?: 0
+            else -> 0
+        }
+        val npIdx = options.indexOfFirst { it.sym == currentSym }.coerceAtLeast(0)
+        var npLabel = keyData["label"] as? String ?: "0"
+        // Keep the label in sync with the symbol unless the user typed a custom label.
+        if (npLabel.isEmpty() || options.any { it.label == npLabel }) npLabel = options[npIdx].label
+
+        nonMacroSwipeStepsData = when (selectedType) {
+            "LayoutSwitchKey", "SymbolKey", "CapsKey", "ReturnKey", "BackspaceKey" ->
+                macroStepsOf(keyData["swipe"])
+            else -> emptyList()
+        }
+        if (selectedType == "MacroKey") {
+            macroTapStepsData = macroStepsOf(keyData["tap"])
+            macroSwipeStepsData = macroStepsOf(keyData["swipe"])
+            macroLongPressStepsData = macroStepsOf(keyData["longPress"])
         }
 
-        fieldsContainer.removeAllViews()
-        alphabetMainEdit = null
-        alphabetAltEdit = null
-        alphabetWeightEdit = null
-        alphabetDisplayTextSimpleEdit = null
-        alphabetDisplayTextRowBindings.clear()
-        layoutSwitchLabelEdit = null
-        layoutSwitchTargetSpinner = null
-        layoutSwitchWeightEdit = null
-        numPadLabelEdit = null
-        numPadSymSpinner = null
-        symbolLabelEdit = null
-        symbolWeightEdit = null
-        macroLabelEdit = null
-        macroDisplayTextSimpleEdit = null
-        macroDisplayTextModeSpecific = false
-        macroDisplayTextSimpleValue = ""
-        macroDisplayTextModeItems.clear()
-        macroDisplayTextRowBindings.clear()
-        macroAltLabelEdit = null
-        macroWeightEdit = null
-        simpleWeightEdit = null
-        rowHeightPercentEdit = null
-        nonMacroSwipeLabelEdit = null
-        nonMacroSwipeStepsData = emptyList()
-
-        initDisplayText(
-            keyData,
-            isEditingSubModeLayout,
-            currentSubModeLabel
-        ) { modeSpecific, simpleValue, items ->
-            alphabetDisplayTextModeSpecific = modeSpecific
-            alphabetDisplayTextSimpleValue = simpleValue
-            alphabetDisplayTextModeItems.clear()
-            alphabetDisplayTextModeItems.addAll(items)
+        form = KeyFormState().also { f ->
+            f.rowHeight = (keyData["rowHeightPercent"] as? Number)?.toString()
+                ?: (keyData["rowHeightPercent"] as? String).orEmpty()
+            f.aMain = keyData["main"] as? String ?: ""
+            f.aAlt = keyData["alt"] as? String ?: ""
+            f.aWeight = weightText()
+            f.aDisplay = displayTextStateFromKeyData()
+            f.lsLabel = keyData["label"] as? String ?: "?123"
+            f.lsTargetIdx = KeyboardEditorUiBuilder.SWITCH_TARGET_OPTIONS
+                .indexOfFirst { it.value == (keyData["subLabel"] as? String ?: "") }.coerceAtLeast(0)
+            f.lsWeight = weightText()
+            f.symLabel = keyData["label"] as? String ?: "."
+            f.symWeight = weightText()
+            f.mLabel = keyData["label"] as? String ?: ""
+            f.mAlt = keyData["altLabel"] as? String ?: ""
+            f.mLongPress = keyData["longPressLabel"] as? String ?: ""
+            f.mWeight = weightText()
+            f.mDisplay = displayTextStateFromKeyData()
+            f.npLabel = npLabel
+            f.npIdx = npIdx
+            f.simpleWeight = weightText()
+            f.swipeLabel = keyData["swipeLabel"] as? String ?: ""
         }
-
-        initDisplayText(
-            keyData,
-            isEditingSubModeLayout,
-            currentSubModeLabel,
-            labelTextKey = "displayText"
-        ) { modeSpecific, simpleValue, items ->
-            macroDisplayTextModeSpecific = modeSpecific
-            macroDisplayTextSimpleValue = simpleValue
-            macroDisplayTextModeItems.clear()
-            macroDisplayTextModeItems.addAll(items)
-        }
-
-        if (!composeOverrideEditorMode) {
-            val rowHeightEdit = uiBuilder.createEditField(
-                getString(R.string.text_keyboard_layout_key_row_height_percent),
-                (keyData["rowHeightPercent"] as? Number)?.toString()
-                    ?: (keyData["rowHeightPercent"] as? String).orEmpty()
-            )
-            fieldsContainer.addView(rowHeightEdit.first)
-            rowHeightPercentEdit = rowHeightEdit.second
-        }
-
-        when (selectedType) {
-            "AlphabetKey" -> {
-                val mainEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_key_main),
-                    keyData["main"] as? String ?: ""
-                )
-                val altEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_key_alt),
-                    keyData["alt"] as? String ?: ""
-                )
-                fieldsContainer.addView(mainEdit.first)
-                fieldsContainer.addView(altEdit.first)
-                if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
-                    fieldsContainer.addView(weightEdit.first)
-                    alphabetWeightEdit = weightEdit.second
-                }
-
-                val displayTextContainer = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                }
-                fieldsContainer.addView(displayTextContainer)
-
-                alphabetMainEdit = mainEdit.second
-                alphabetAltEdit = altEdit.second
-
-                uiBuilder.renderDisplayTextEditor(
-                    displayTextContainer,
-                    alphabetDisplayTextModeSpecific,
-                    alphabetDisplayTextSimpleValue,
-                    alphabetDisplayTextModeItems,
-                    alphabetDisplayTextRowBindings,
-                    isEditingSubModeLayout,
-                    hasMultiSubmodeSupport
-                ) { modeSpecific, simpleValue, items, bindings, simpleTextEdit ->
-                    alphabetDisplayTextModeSpecific = modeSpecific
-                    alphabetDisplayTextSimpleValue = simpleValue
-                    alphabetDisplayTextModeItems.clear()
-                    alphabetDisplayTextModeItems.addAll(items)
-                    alphabetDisplayTextRowBindings.clear()
-                    alphabetDisplayTextRowBindings.addAll(bindings)
-                    alphabetDisplayTextSimpleEdit = simpleTextEdit ?: bindings.lastOrNull()?.valueEdit
-                    updateActionButtonState()
-                }
-            }
-
-            "LayoutSwitchKey" -> {
-                val labelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_key_label),
-                    keyData["label"] as? String ?: "?123"
-                )
-                layoutSwitchLabelEdit = labelEdit.second
-                fieldsContainer.addView(labelEdit.first)
-                layoutSwitchTargetSpinner = uiBuilder.createSwitchTargetSpinner(
-                    fieldsContainer,
-                    keyData["subLabel"] as? String ?: ""
-                )
-                layoutSwitchTargetSpinner?.onItemSelectedListener =
-                    object : android.widget.AdapterView.OnItemSelectedListener {
-                        override fun onItemSelected(
-                            parent: android.widget.AdapterView<*>?,
-                            view: android.view.View?,
-                            position: Int,
-                            id: Long
-                        ) {
-                            updateActionButtonState()
-                        }
-                        override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-                    }
-                if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
-                    fieldsContainer.addView(weightEdit.first)
-                    layoutSwitchWeightEdit = weightEdit.second
-                }
-
-                val swipeLabelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_swipe_label),
-                    keyData["swipeLabel"] as? String ?: ""
-                )
-                nonMacroSwipeLabelEdit = swipeLabelEdit.second
-                fieldsContainer.addView(swipeLabelEdit.first)
-
-                val swipeAction = keyData["swipe"] as? Map<*, *>
-                val swipeMacroSteps = (swipeAction?.get("macro") as? List<*>)?.filterNotNull() ?: emptyList()
-                nonMacroSwipeStepsData = swipeMacroSteps
-                createMacroEditorButton(
-                    title = getString(R.string.text_keyboard_layout_macro_swipe_event),
-                    previewText = buildMacroPreview(swipeMacroSteps),
-                    onClick = {
-                        openMacroEditor(nonMacroSwipeStepsData, getString(R.string.text_keyboard_layout_macro_swipe_event)) { newSteps ->
-                            val draft = buildDraftKeyData()
-                            nonMacroSwipeStepsData = newSteps
-                            if (newSteps.isNotEmpty()) {
-                                draft["swipe"] = mapOf("macro" to newSteps)
-                            } else {
-                                draft.remove("swipe")
-                            }
-                            keyData = draft
-                            rebuildFields()
-                            updateActionButtonState()
-                        }
-                    }
-                ).forEach { fieldsContainer.addView(it) }
-            }
-
-            "SymbolKey" -> {
-                val labelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_key_label),
-                    keyData["label"] as? String ?: "."
-                )
-                symbolLabelEdit = labelEdit.second
-                fieldsContainer.addView(labelEdit.first)
-                if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
-                    symbolWeightEdit = weightEdit.second
-                    fieldsContainer.addView(weightEdit.first)
-                }
-
-                val swipeLabelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_swipe_label),
-                    keyData["swipeLabel"] as? String ?: ""
-                )
-                nonMacroSwipeLabelEdit = swipeLabelEdit.second
-                fieldsContainer.addView(swipeLabelEdit.first)
-
-                val swipeAction = keyData["swipe"] as? Map<*, *>
-                val swipeMacroSteps = (swipeAction?.get("macro") as? List<*>)?.filterNotNull() ?: emptyList()
-                nonMacroSwipeStepsData = swipeMacroSteps
-                createMacroEditorButton(
-                    title = getString(R.string.text_keyboard_layout_macro_swipe_event),
-                    previewText = buildMacroPreview(swipeMacroSteps),
-                    onClick = {
-                        openMacroEditor(nonMacroSwipeStepsData, getString(R.string.text_keyboard_layout_macro_swipe_event)) { newSteps ->
-                            val draft = buildDraftKeyData()
-                            nonMacroSwipeStepsData = newSteps
-                            if (newSteps.isNotEmpty()) {
-                                draft["swipe"] = mapOf("macro" to newSteps)
-                            } else {
-                                draft.remove("swipe")
-                            }
-                            keyData = draft
-                            rebuildFields()
-                            updateActionButtonState()
-                        }
-                    }
-                ).forEach { fieldsContainer.addView(it) }
-            }
-
-            "MacroKey" -> {
-                val labelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_key_label),
-                    keyData["label"] as? String ?: ""
-                )
-                val altLabelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_alt_label),
-                    keyData["altLabel"] as? String ?: ""
-                )
-                val longPressLabelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_longpress_label),
-                    keyData["longPressLabel"] as? String ?: ""
-                )
-                longPressLabelEdit.second.hint = getString(R.string.text_keyboard_layout_longpress_label_fallback_hint)
-                fieldsContainer.addView(labelEdit.first)
-                fieldsContainer.addView(altLabelEdit.first)
-                fieldsContainer.addView(longPressLabelEdit.first)
-                if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
-                    fieldsContainer.addView(weightEdit.first)
-                    macroWeightEdit = weightEdit.second
-                }
-
-                macroLabelEdit = labelEdit.second
-                macroAltLabelEdit = altLabelEdit.second
-                macroLongPressLabelEdit = longPressLabelEdit.second
-
-                val labelTextContainer = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                }
-                fieldsContainer.addView(labelTextContainer)
-
-                uiBuilder.renderDisplayTextEditor(
-                    labelTextContainer,
-                    macroDisplayTextModeSpecific,
-                    macroDisplayTextSimpleValue,
-                    macroDisplayTextModeItems,
-                    macroDisplayTextRowBindings,
-                    isEditingSubModeLayout,
-                    hasMultiSubmodeSupport = !isEditingSubModeLayout,
-                    callback = { modeSpecific, simpleValue, items, bindings, simpleTextEdit ->
-                        macroDisplayTextModeSpecific = modeSpecific
-                        macroDisplayTextSimpleValue = simpleValue
-                        macroDisplayTextModeItems.clear()
-                        macroDisplayTextModeItems.addAll(items)
-                        macroDisplayTextRowBindings.clear()
-                        macroDisplayTextRowBindings.addAll(bindings)
-                        macroDisplayTextSimpleEdit = simpleTextEdit
-                        updateActionButtonState()
-                    }
-                )
-
-                val tapAction = keyData["tap"] as? Map<*, *>
-                val swipeAction = keyData["swipe"] as? Map<*, *>
-                val longPressAction = keyData["longPress"] as? Map<*, *>
-
-                val tapMacroSteps = (tapAction?.get("macro") as? List<*>)?.filterNotNull() ?: emptyList()
-                val swipeMacroSteps = (swipeAction?.get("macro") as? List<*>)?.filterNotNull() ?: emptyList()
-                val longPressMacroSteps = (longPressAction?.get("macro") as? List<*>)?.filterNotNull() ?: emptyList()
-
-                macroTapStepsData = tapMacroSteps
-                macroSwipeStepsData = swipeMacroSteps
-                macroLongPressStepsData = longPressMacroSteps
-
-                createMacroEditorButton(
-                    title = getString(R.string.text_keyboard_layout_macro_tap_event),
-                    previewText = buildMacroPreview(tapMacroSteps),
-                    onClick = {
-                        openMacroEditor(macroTapStepsData, getString(R.string.text_keyboard_layout_macro_tap_event)) { newSteps ->
-                            val draft = buildDraftKeyData()
-                            macroTapStepsData = newSteps
-                            draft["tap"] = mapOf("macro" to newSteps)
-                            keyData = draft
-                            rebuildFields()
-                            updateActionButtonState()
-                        }
-                    }
-                ).forEach { fieldsContainer.addView(it) }
-
-                createMacroEditorButton(
-                    title = getString(R.string.text_keyboard_layout_macro_swipe_event),
-                    previewText = buildMacroPreview(swipeMacroSteps),
-                    onClick = {
-                        openMacroEditor(macroSwipeStepsData, getString(R.string.text_keyboard_layout_macro_swipe_event)) { newSteps ->
-                            val draft = buildDraftKeyData()
-                            macroSwipeStepsData = newSteps
-                            draft["swipe"] = mapOf("macro" to newSteps)
-                            keyData = draft
-                            rebuildFields()
-                            updateActionButtonState()
-                        }
-                    }
-                ).forEach { fieldsContainer.addView(it) }
-
-                createMacroEditorButton(
-                    title = getString(R.string.text_keyboard_layout_macro_longpress_event),
-                    previewText = buildMacroPreview(longPressMacroSteps),
-                    onClick = {
-                        openMacroEditor(macroLongPressStepsData, getString(R.string.text_keyboard_layout_macro_longpress_event)) { newSteps ->
-                            val draft = buildDraftKeyData()
-                            macroLongPressStepsData = newSteps
-                            draft["longPress"] = mapOf("macro" to newSteps)
-                            keyData = draft
-                            rebuildFields()
-                            updateActionButtonState()
-                        }
-                    }
-                ).forEach { fieldsContainer.addView(it) }
-            }
-
-            "CapsKey", "ReturnKey", "BackspaceKey" -> {
-                if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
-                    simpleWeightEdit = weightEdit.second
-                    fieldsContainer.addView(weightEdit.first)
-                }
-
-                val swipeLabelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_swipe_label),
-                    keyData["swipeLabel"] as? String ?: ""
-                )
-                nonMacroSwipeLabelEdit = swipeLabelEdit.second
-                fieldsContainer.addView(swipeLabelEdit.first)
-
-                val swipeAction = keyData["swipe"] as? Map<*, *>
-                val swipeMacroSteps = (swipeAction?.get("macro") as? List<*>)?.filterNotNull() ?: emptyList()
-                nonMacroSwipeStepsData = swipeMacroSteps
-                createMacroEditorButton(
-                    title = getString(R.string.text_keyboard_layout_macro_swipe_event),
-                    previewText = buildMacroPreview(swipeMacroSteps),
-                    onClick = {
-                        openMacroEditor(nonMacroSwipeStepsData, getString(R.string.text_keyboard_layout_macro_swipe_event)) { newSteps ->
-                            val draft = buildDraftKeyData()
-                            nonMacroSwipeStepsData = newSteps
-                            if (newSteps.isNotEmpty()) {
-                                draft["swipe"] = mapOf("macro" to newSteps)
-                            } else {
-                                draft.remove("swipe")
-                            }
-                            keyData = draft
-                            rebuildFields()
-                            updateActionButtonState()
-                        }
-                    }
-                ).forEach { fieldsContainer.addView(it) }
-            }
-
-            "CommaKey", "LanguageKey", "SpaceKey" -> {
-                if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
-                    simpleWeightEdit = weightEdit.second
-                    fieldsContainer.addView(weightEdit.first)
-                }
-            }
-
-            "NumPadKey" -> {
-                val labelEdit = uiBuilder.createEditField(
-                    getString(R.string.text_keyboard_layout_key_label),
-                    keyData["label"] as? String ?: "0"
-                )
-                numPadLabelEdit = labelEdit.second
-                fieldsContainer.addView(labelEdit.first)
-                val currentSym = when (val s = keyData["sym"]) {
-                    is Number -> s.toInt()
-                    is String -> LayoutJsonUtils.resolveKeysym(s) ?: 0
-                    else -> 0
-                }
-                numPadSymSpinner = uiBuilder.createNumPadSymSpinner(fieldsContainer, currentSym)
-                // Keep the displayed label in sync with the selected numpad symbol, unless the
-                // user typed a custom label. Otherwise the preview would keep showing the old
-                // label after switching the symbol.
-                numPadSymSpinner?.onItemSelectedListener =
-                    object : android.widget.AdapterView.OnItemSelectedListener {
-                        override fun onItemSelected(
-                            parent: android.widget.AdapterView<*>?,
-                            view: android.view.View?,
-                            position: Int,
-                            id: Long
-                        ) {
-                            val option = KeyboardEditorUiBuilder.NUMPAD_OPTIONS.getOrNull(position) ?: return
-                            val current = numPadLabelEdit?.text?.toString().orEmpty()
-                            val synced = current.isEmpty() ||
-                                KeyboardEditorUiBuilder.NUMPAD_OPTIONS.any { it.label == current }
-                            if (synced) numPadLabelEdit?.setText(option.label)
-                            updateActionButtonState()
-                        }
-                        override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {
-                            updateActionButtonState()
-                        }
-                    }
-                if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
-                    simpleWeightEdit = weightEdit.second
-                    fieldsContainer.addView(weightEdit.first)
-                }
-            }
-
-            "MiniSpaceKey" -> {
-                if (!disableWeightEditing) {
-                    val weightEdit = uiBuilder.createEditField(
-                        getString(R.string.text_keyboard_layout_key_weight),
-                        (keyData["weight"] as? Number)?.toString() ?: ""
-                    )
-                    simpleWeightEdit = weightEdit.second
-                    fieldsContainer.addView(weightEdit.first)
-                }
-            }
-        }
-
-        if (!composeOverrideEditorMode) {
-            renderComposeOverrideEditorEntry()
-        } else {
-            renderFollowBaseKeyColorsToggle()
-        }
-        renderColorEditors()
-        attachFieldWatchers(fieldsContainer)
+        rebuildTick++
         updateActionButtonState()
     }
 
-    private fun renderComposeOverrideEditorEntry() {
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, dp(8))
-        }
-        val editButton = TextView(this).apply {
-            text = getString(R.string.text_keyboard_layout_compose_override_edit_button)
-            textSize = 14f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(styledColor(android.R.attr.colorButtonNormal))
-                setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                cornerRadius = dp(4).toFloat()
-            }
-            setOnClickListener { openComposeOverrideEditor() }
-        }
-        actions.addView(editButton)
-        fieldsContainer.addView(
-            actions,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        val statusView = TextView(this).apply {
-            text = buildComposeOverrideStatusPreview()
-            textSize = 12f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-            setPadding(dp(8), dp(2), dp(8), dp(8))
-        }
-        fieldsContainer.addView(
-            statusView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
+    private fun onNumPadSymSelected(index: Int) {
+        val options = KeyboardEditorUiBuilder.NUMPAD_OPTIONS
+        val option = options.getOrNull(index) ?: return
+        val f = form
+        f.npIdx = index
+        val current = f.npLabel
+        if (current.isEmpty() || options.any { it.label == current }) f.npLabel = option.label
     }
 
-    private fun buildComposeOverrideStatusPreview(): String {
-        return if (composeOverrideData == null) {
-            getString(R.string.text_keyboard_layout_compose_override_not_configured)
-        } else {
-            getString(R.string.text_keyboard_layout_compose_override_configured)
+    private fun editSwipeMacro(isMacroKey: Boolean) {
+        val title = getString(R.string.text_keyboard_layout_macro_swipe_event)
+        val initial = if (isMacroKey) macroSwipeStepsData else nonMacroSwipeStepsData
+        openMacroEditor(initial, title) { newSteps ->
+            val draft = buildDraftKeyData()
+            if (isMacroKey) {
+                macroSwipeStepsData = newSteps
+                draft["swipe"] = mapOf("macro" to newSteps)
+            } else {
+                nonMacroSwipeStepsData = newSteps
+                if (newSteps.isNotEmpty()) draft["swipe"] = mapOf("macro" to newSteps) else draft.remove("swipe")
+            }
+            keyData = draft
+            rebuildFields()
         }
     }
 
-    private fun renderFollowBaseKeyColorsToggle() {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
+    private fun editTapMacro() {
+        openMacroEditor(macroTapStepsData, getString(R.string.text_keyboard_layout_macro_tap_event)) { newSteps ->
+            val draft = buildDraftKeyData()
+            macroTapStepsData = newSteps
+            draft["tap"] = mapOf("macro" to newSteps)
+            keyData = draft
+            rebuildFields()
         }
-        val label = TextView(this).apply {
-            text = getString(R.string.text_keyboard_layout_compose_override_follow_base_key_colors)
-            textSize = 13f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                weight = 1f
-            }
+    }
+
+    private fun editLongPressMacro() {
+        openMacroEditor(macroLongPressStepsData, getString(R.string.text_keyboard_layout_macro_longpress_event)) { newSteps ->
+            val draft = buildDraftKeyData()
+            macroLongPressStepsData = newSteps
+            draft["longPress"] = mapOf("macro" to newSteps)
+            keyData = draft
+            rebuildFields()
         }
-        val switchView = SwitchCompat(this).apply {
-            isChecked = independentColor
-            setOnCheckedChangeListener { _, isChecked ->
-                persistCurrentDraft()
-                independentColor = isChecked
+    }
+
+    // ------------------------------------------------------------------ Compose form
+
+    @androidx.compose.runtime.Composable
+    private fun KeyFormScreen(padding: PaddingValues) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            androidx.compose.runtime.snapshotFlow {
+                rebuildTick
+                snapshotOf(buildDraftKeyData()) != baselineKeySnapshot
+            }.collect { saveEnabled = it }
+        }
+        val tick = rebuildTick
+        val f = form
+        val types = KeyboardEditorUiBuilder.KEY_TYPES.toList()
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)
+        ) {
+            FormDropdown(
+                label = stringResource(R.string.text_keyboard_layout_key_type),
+                options = types,
+                selected = types.indexOf(selectedType),
+                enabled = !lockTypeSelection
+            ) { index ->
+                selectedType = types[index]
                 rebuildFields()
-                updateActionButtonState()
             }
+            Spacer(Modifier.height(8.dp))
+            if (!composeOverrideEditorMode) {
+                FormTextField(stringResource(R.string.text_keyboard_layout_key_row_height_percent), f.rowHeight) {
+                    f.rowHeight = it
+                }
+            }
+            when (selectedType) {
+                "AlphabetKey" -> {
+                    FormTextField(stringResource(R.string.text_keyboard_layout_key_main), f.aMain) { f.aMain = it }
+                    FormTextField(stringResource(R.string.text_keyboard_layout_key_alt), f.aAlt) { f.aAlt = it }
+                    if (!disableWeightEditing) WeightField(f.aWeight) { f.aWeight = it }
+                    DisplayTextEditor(f.aDisplay, !isEditingSubModeLayout && hasMultiSubmodeSupport)
+                }
+                "LayoutSwitchKey" -> {
+                    FormTextField(stringResource(R.string.text_keyboard_layout_key_label), f.lsLabel) { f.lsLabel = it }
+                    FormDropdown(
+                        label = stringResource(R.string.text_keyboard_layout_switch_target),
+                        options = KeyboardEditorUiBuilder.SWITCH_TARGET_OPTIONS.map { stringResource(it.labelRes) },
+                        selected = f.lsTargetIdx
+                    ) { f.lsTargetIdx = it }
+                    if (!disableWeightEditing) WeightField(f.lsWeight) { f.lsWeight = it }
+                    SwipeFields(f, isMacroKey = false, tick = tick)
+                }
+                "SymbolKey" -> {
+                    FormTextField(stringResource(R.string.text_keyboard_layout_key_label), f.symLabel) { f.symLabel = it }
+                    if (!disableWeightEditing) WeightField(f.symWeight) { f.symWeight = it }
+                    SwipeFields(f, isMacroKey = false, tick = tick)
+                }
+                "MacroKey" -> {
+                    FormTextField(stringResource(R.string.text_keyboard_layout_key_label), f.mLabel) { f.mLabel = it }
+                    FormTextField(stringResource(R.string.text_keyboard_layout_alt_label), f.mAlt) { f.mAlt = it }
+                    FormTextField(
+                        stringResource(R.string.text_keyboard_layout_longpress_label),
+                        f.mLongPress,
+                        hint = stringResource(R.string.text_keyboard_layout_longpress_label_fallback_hint)
+                    ) { f.mLongPress = it }
+                    if (!disableWeightEditing) WeightField(f.mWeight) { f.mWeight = it }
+                    DisplayTextEditor(f.mDisplay, !isEditingSubModeLayout)
+                    MacroButton(
+                        stringResource(R.string.text_keyboard_layout_macro_tap_event),
+                        buildMacroPreview(macroTapStepsData, tick)
+                    ) { editTapMacro() }
+                    MacroButton(
+                        stringResource(R.string.text_keyboard_layout_macro_swipe_event),
+                        buildMacroPreview(macroSwipeStepsData, tick)
+                    ) { editSwipeMacro(isMacroKey = true) }
+                    MacroButton(
+                        stringResource(R.string.text_keyboard_layout_macro_longpress_event),
+                        buildMacroPreview(macroLongPressStepsData, tick)
+                    ) { editLongPressMacro() }
+                }
+                "CapsKey", "ReturnKey", "BackspaceKey" -> {
+                    if (!disableWeightEditing) WeightField(f.simpleWeight) { f.simpleWeight = it }
+                    SwipeFields(f, isMacroKey = false, tick = tick)
+                }
+                "CommaKey", "LanguageKey", "SpaceKey", "MiniSpaceKey" -> {
+                    if (!disableWeightEditing) WeightField(f.simpleWeight) { f.simpleWeight = it }
+                }
+                "NumPadKey" -> {
+                    FormTextField(stringResource(R.string.text_keyboard_layout_key_label), f.npLabel) { f.npLabel = it }
+                    FormDropdown(
+                        label = stringResource(R.string.text_keyboard_layout_numpad_symbol),
+                        options = KeyboardEditorUiBuilder.NUMPAD_OPTIONS.map { it.label },
+                        selected = f.npIdx
+                    ) { onNumPadSymSelected(it) }
+                    if (!disableWeightEditing) WeightField(f.simpleWeight) { f.simpleWeight = it }
+                }
+            }
+            if (!composeOverrideEditorMode) ComposeOverrideEntry(tick) else FollowBaseColorsToggle()
+            ColorRows(tick)
         }
-        row.addView(label)
-        row.addView(switchView)
-        fieldsContainer.addView(
-            row,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
     }
 
+    @androidx.compose.runtime.Composable
+    private fun WeightField(value: String, onChange: (String) -> Unit) =
+        FormTextField(stringResource(R.string.text_keyboard_layout_key_weight), value, onChange = onChange)
+
+    @androidx.compose.runtime.Composable
+    private fun SwipeFields(f: KeyFormState, isMacroKey: Boolean, tick: Int) {
+        FormTextField(stringResource(R.string.text_keyboard_layout_swipe_label), f.swipeLabel) { f.swipeLabel = it }
+        MacroButton(
+            stringResource(R.string.text_keyboard_layout_macro_swipe_event),
+            buildMacroPreview(nonMacroSwipeStepsData, tick)
+        ) { editSwipeMacro(isMacroKey) }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun FormTextField(
+        label: String,
+        value: String,
+        hint: String? = null,
+        onChange: (String) -> Unit
+    ) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                modifier = Modifier.width(96.dp).padding(end = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = value,
+                onValueChange = onChange,
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                placeholder = hint?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } }
+            )
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun FormDropdown(
+        label: String,
+        options: List<String>,
+        selected: Int,
+        enabled: Boolean = true,
+        onSelect: (Int) -> Unit
+    ) {
+        var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp).alpha(if (enabled) 1f else 0.6f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                label,
+                modifier = Modifier.width(96.dp).padding(end = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Box(Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { open = true },
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(options.getOrNull(selected).orEmpty() + " ▾", maxLines = 1)
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    options.forEachIndexed { index, text ->
+                        DropdownMenuItem(
+                            text = { Text(text) },
+                            onClick = { open = false; onSelect(index) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun MacroButton(title: String, preview: String, onClick: () -> Unit) {
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            OutlinedButton(onClick = onClick) { Text(title, fontWeight = FontWeight.Bold) }
+            Text(
+                preview,
+                modifier = Modifier.padding(8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun DisplayTextEditor(state: DisplayTextState, canAddMode: Boolean) {
+        var lastToast by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+        val label = stringResource(R.string.text_keyboard_layout_key_display_text)
+        if (!state.modeSpecific) {
+            FormTextField(label, state.simple) { state.simple = it }
+            if (canAddMode) {
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                    OutlinedButton(onClick = {
+                        val current = state.simple
+                        state.rows.clear()
+                        state.rows.add(DisplayRowState("", current))
+                        state.modeSpecific = true
+                    }) { Text(stringResource(R.string.text_keyboard_layout_add_mode), fontWeight = FontWeight.Bold) }
+                }
+            }
+            return
+        }
+        Text(
+            label,
+            modifier = Modifier.padding(vertical = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        state.rows.toList().forEach { row ->
+            androidx.compose.runtime.key(row) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = row.mode,
+                        onValueChange = { row.mode = it },
+                        modifier = Modifier.weight(1f).padding(end = 4.dp),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        placeholder = { Text(stringResource(R.string.text_keyboard_layout_mode_name_hint), style = MaterialTheme.typography.bodySmall) }
+                    )
+                    OutlinedTextField(
+                        value = row.value,
+                        onValueChange = { row.value = it },
+                        modifier = Modifier.weight(1f).padding(end = 4.dp),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        placeholder = { Text(stringResource(R.string.text_keyboard_layout_display_value_hint), style = MaterialTheme.typography.bodySmall) }
+                    )
+                    IconButton(onClick = {
+                        state.rows.remove(row)
+                        if (state.rows.isEmpty()) {
+                            state.simple = row.value
+                            state.modeSpecific = false
+                        }
+                    }) { Text("🗑") }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+            OutlinedButton(onClick = {
+                val invalid = state.rows.indexOfFirst { it.mode.trim().isEmpty() || it.value.trim().isEmpty() }
+                if (invalid >= 0) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastToast > 2000) {
+                        Toast.makeText(
+                            this@KeyEditorActivity,
+                            getString(R.string.text_keyboard_layout_display_text_mode_invalid, invalid + 1),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        lastToast = now
+                    }
+                    return@OutlinedButton
+                }
+                val duplicates = state.rows.map { it.mode.trim() }.groupingBy { it }.eachCount().filter { it.value > 1 }
+                if (duplicates.isNotEmpty()) {
+                    Toast.makeText(
+                        this@KeyEditorActivity,
+                        getString(R.string.text_keyboard_layout_display_text_mode_duplicate, duplicates.keys.first()),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@OutlinedButton
+                }
+                state.rows.add(DisplayRowState("", ""))
+            }) { Text(stringResource(R.string.text_keyboard_layout_add_mode), fontWeight = FontWeight.Bold) }
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ComposeOverrideEntry(tick: Int) {
+        Column(
+            Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            OutlinedButton(onClick = { openComposeOverrideEditor() }) {
+                Text(stringResource(R.string.text_keyboard_layout_compose_override_edit_button), fontWeight = FontWeight.Bold)
+            }
+            Text(
+                stringResource(
+                    if (composeOverrideData == null) R.string.text_keyboard_layout_compose_override_not_configured
+                    else R.string.text_keyboard_layout_compose_override_configured
+                ),
+                modifier = Modifier.padding(8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun FollowBaseColorsToggle() {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.text_keyboard_layout_compose_override_follow_base_key_colors),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Switch(checked = independentColor, onCheckedChange = {
+                persistCurrentDraft()
+                independentColor = it
+                rebuildFields()
+            })
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ColorRows(tick: Int) {
+        val theme = ThemeManager.activeTheme
+        val colorEditorEnabled = !composeOverrideEditorMode || independentColor
+        availableColorFields().forEach { field ->
+            val colorSource = if (colorEditorEnabled) keyColorOverrides else inheritedBaseKeyColorData
+            val customColor = parseColorInt(colorSource[field.customKey])
+            val colorRef = colorSource[field.monetKey] as? String
+            val modeText = when {
+                colorRef != null -> formatColorReferenceName(colorRef)
+                customColor != null -> formatAndroidColorCode(customColor)
+                else -> stringResource(R.string.text_keyboard_layout_key_color_mode_theme)
+            }
+            val resolved = resolveColorReference(theme, colorRef) ?: customColor ?: field.themeColorGetter(theme)
+            Row(
+                Modifier.fillMaxWidth()
+                    .alpha(if (colorEditorEnabled) 1f else 0.55f)
+                    .clickable(enabled = colorEditorEnabled) { showColorFieldOptions(field) }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(field.labelRes),
+                    modifier = Modifier.width(96.dp).padding(end = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    Text(modeText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
+                    Box(
+                        Modifier.size(20.dp)
+                            .background(Color(resolved), RoundedCornerShape(4.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
+                    )
+                }
+            }
+        }
+    }
     private fun openComposeOverrideEditor() {
         persistCurrentDraft()
         val hasOverride = composeOverrideData != null
@@ -917,93 +778,6 @@ class KeyEditorActivity : AppCompatActivity() {
     private fun persistCurrentDraft() {
         keyData.clear()
         keyData.putAll(buildDraftKeyData())
-    }
-
-    private fun renderColorEditors() {
-        val theme = ThemeManager.activeTheme
-        val colorEditorEnabled = !composeOverrideEditorMode || independentColor
-        availableColorFields().forEach { field ->
-            val title = getString(field.labelRes)
-            val colorSource = if (colorEditorEnabled) keyColorOverrides else inheritedBaseKeyColorData
-            val customColor = parseColorInt(colorSource[field.customKey])
-            val colorRef = colorSource[field.monetKey] as? String
-            val modeText = when {
-                colorRef != null -> formatColorReferenceName(colorRef)
-                customColor != null -> formatAndroidColorCode(customColor)
-                else -> getString(R.string.text_keyboard_layout_key_color_mode_theme)
-            }
-            val resolvedColor = resolveColorReference(theme, colorRef) ?: customColor ?: field.themeColorGetter(theme)
-
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(8), 0, dp(8))
-                background = resources.getDrawable(android.R.drawable.list_selector_background, null)
-                if (colorEditorEnabled) {
-                    setOnClickListener { showColorFieldOptions(field) }
-                    isClickable = true
-                    isFocusable = true
-                } else {
-                    isClickable = false
-                    isFocusable = false
-                    alpha = 0.55f
-                }
-
-                addView(
-                    TextView(this@KeyEditorActivity).apply {
-                        text = title
-                        textSize = 13f
-                        setTextColor(styledColor(android.R.attr.textColorSecondary))
-                    },
-                    LinearLayout.LayoutParams(dp(96), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        rightMargin = dp(8)
-                    }
-                )
-
-                addView(
-                    LinearLayout(this@KeyEditorActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
-
-                        addView(
-                            TextView(this@KeyEditorActivity).apply {
-                                text = modeText
-                                textSize = 13f
-                                setTextColor(styledColor(android.R.attr.textColorPrimary))
-                            },
-                            LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.WRAP_CONTENT,
-                                LinearLayout.LayoutParams.WRAP_CONTENT
-                            ).apply {
-                                rightMargin = dp(8)
-                            }
-                        )
-
-                        addView(
-                            View(this@KeyEditorActivity).apply {
-                                background = android.graphics.drawable.GradientDrawable().apply {
-                                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                                    cornerRadius = dp(4).toFloat()
-                                    setColor(resolvedColor)
-                                }
-                            },
-                            LinearLayout.LayoutParams(dp(20), dp(20))
-                        )
-                    },
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        weight = 1f
-                    }
-                )
-            }
-
-            fieldsContainer.addView(
-                row,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            )
-        }
     }
 
     private fun showColorFieldOptions(field: EditableColorField) {
@@ -1228,25 +1002,6 @@ class KeyEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun attachFieldWatchers(root: android.view.View) {
-        when (root) {
-            is EditText -> {
-                root.addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        updateActionButtonState()
-                    }
-                    override fun afterTextChanged(s: Editable?) {}
-                })
-            }
-            is android.view.ViewGroup -> {
-                for (i in 0 until root.childCount) {
-                    attachFieldWatchers(root.getChildAt(i))
-                }
-            }
-        }
-    }
-
     private fun updateActionButtonState() {
         val changed = hasChanges()
         saveEnabled = changed
@@ -1256,63 +1011,40 @@ class KeyEditorActivity : AppCompatActivity() {
         return snapshotOf(buildDraftKeyData()) != baselineKeySnapshot
     }
 
-    private fun displayTextForm(
-        modeSpecific: Boolean,
-        simpleEdit: EditText?,
-        simpleValue: String,
-        rows: List<KeyboardEditorUiBuilder.DisplayTextRowBinding>
-    ) = DisplayTextForm(
-        modeSpecific = modeSpecific,
-        simpleEdit = simpleEdit?.text?.toString(),
-        simpleValue = simpleValue,
-        rows = rows.map {
-            (it.modeEdit.text?.toString().orEmpty()) to (it.valueEdit.text?.toString().orEmpty())
-        }
-    )
-
-    /** Reads the current widget values into the Android-free [KeyEditorForm]. */
-    private fun collectForm(): KeyEditorForm = KeyEditorForm(
-        type = selectedType,
-        disableWeightEditing = disableWeightEditing,
-        composeOverrideEditorMode = composeOverrideEditorMode,
-        independentColor = independentColor,
-        composeOverride = composeOverrideData?.let { toSerializableMap(it) },
-        rowHeightPercent = rowHeightPercentEdit?.text?.toString(),
-        alphabetMain = alphabetMainEdit?.text?.toString(),
-        alphabetAlt = alphabetAltEdit?.text?.toString(),
-        alphabetWeight = alphabetWeightEdit?.text?.toString(),
-        alphabetDisplayText = displayTextForm(
-            alphabetDisplayTextModeSpecific,
-            alphabetDisplayTextSimpleEdit,
-            alphabetDisplayTextSimpleValue,
-            alphabetDisplayTextRowBindings
-        ),
-        layoutSwitchLabel = layoutSwitchLabelEdit?.text?.toString(),
-        layoutSwitchTarget = layoutSwitchTargetSpinner?.selectedItemPosition
-            ?.let { KeyboardEditorUiBuilder.SWITCH_TARGET_OPTIONS.getOrNull(it)?.value },
-        layoutSwitchWeight = layoutSwitchWeightEdit?.text?.toString(),
-        symbolLabel = symbolLabelEdit?.text?.toString(),
-        symbolWeight = symbolWeightEdit?.text?.toString(),
-        macroLabel = macroLabelEdit?.text?.toString(),
-        macroDisplayText = displayTextForm(
-            macroDisplayTextModeSpecific,
-            macroDisplayTextSimpleEdit,
-            macroDisplayTextSimpleValue,
-            macroDisplayTextRowBindings
-        ),
-        macroAltLabel = macroAltLabelEdit?.text?.toString(),
-        macroLongPressLabel = macroLongPressLabelEdit?.text?.toString(),
-        macroWeight = macroWeightEdit?.text?.toString(),
-        macroTapSteps = macroTapStepsData,
-        macroSwipeSteps = macroSwipeStepsData,
-        macroLongPressSteps = macroLongPressStepsData,
-        numPadLabel = numPadLabelEdit?.text?.toString(),
-        numPadSym = numPadSymSpinner?.selectedItemPosition
-            ?.let { KeyboardEditorUiBuilder.NUMPAD_OPTIONS.getOrNull(it)?.sym },
-        simpleWeight = simpleWeightEdit?.text?.toString(),
-        nonMacroSwipeLabel = nonMacroSwipeLabelEdit?.text?.toString(),
-        nonMacroSwipeSteps = nonMacroSwipeStepsData
-    )
+    /** Reads the current form state into the Android-free [KeyEditorForm]. */
+    private fun collectForm(): KeyEditorForm {
+        val f = form
+        return KeyEditorForm(
+            type = selectedType,
+            disableWeightEditing = disableWeightEditing,
+            composeOverrideEditorMode = composeOverrideEditorMode,
+            independentColor = independentColor,
+            composeOverride = composeOverrideData?.let { toSerializableMap(it) },
+            rowHeightPercent = if (composeOverrideEditorMode) null else f.rowHeight,
+            alphabetMain = f.aMain,
+            alphabetAlt = f.aAlt,
+            alphabetWeight = f.aWeight,
+            alphabetDisplayText = f.aDisplay.toForm(),
+            layoutSwitchLabel = f.lsLabel,
+            layoutSwitchTarget = KeyboardEditorUiBuilder.SWITCH_TARGET_OPTIONS.getOrNull(f.lsTargetIdx)?.value,
+            layoutSwitchWeight = f.lsWeight,
+            symbolLabel = f.symLabel,
+            symbolWeight = f.symWeight,
+            macroLabel = f.mLabel,
+            macroDisplayText = f.mDisplay.toForm(),
+            macroAltLabel = f.mAlt,
+            macroLongPressLabel = f.mLongPress,
+            macroWeight = f.mWeight,
+            macroTapSteps = macroTapStepsData,
+            macroSwipeSteps = macroSwipeStepsData,
+            macroLongPressSteps = macroLongPressStepsData,
+            numPadLabel = f.npLabel,
+            numPadSym = KeyboardEditorUiBuilder.NUMPAD_OPTIONS.getOrNull(f.npIdx)?.sym,
+            simpleWeight = f.simpleWeight,
+            nonMacroSwipeLabel = f.swipeLabel,
+            nonMacroSwipeSteps = nonMacroSwipeStepsData
+        )
+    }
 
     private fun buildDraftKeyData(): MutableMap<String, Any?> {
         val draft = KeyEditorLogic.buildDraft(collectForm())
@@ -1341,49 +1073,6 @@ class KeyEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun createMacroEditorButton(
-        title: String,
-        previewText: String,
-        onClick: () -> Unit
-    ): List<android.view.View> {
-        val button = TextView(this).apply {
-            text = title
-            textSize = 14f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
-            minWidth = dp(120)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(styledColor(android.R.attr.colorButtonNormal))
-                setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                cornerRadius = dp(4).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(8)
-            }
-            setOnClickListener { onClick() }
-        }
-
-        val preview = TextView(this).apply {
-            text = previewText
-            textSize = 12f
-            setTextColor(styledColor(android.R.attr.textColorSecondary))
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(4)
-            }
-        }
-
-        return listOf(button, preview)
-    }
-
     private fun openMacroEditor(
         initialSteps: List<*>,
         eventType: String,
@@ -1409,7 +1098,7 @@ class KeyEditorActivity : AppCompatActivity() {
         macroEditorLauncher.launch(intent)
     }
 
-    private fun buildMacroPreview(macroSteps: List<*>?): String {
+    private fun buildMacroPreview(macroSteps: List<*>?, @Suppress("UNUSED_PARAMETER") tick: Int = 0): String {
         if (macroSteps == null || macroSteps.isEmpty()) {
             return getString(R.string.text_keyboard_layout_macro_no_event)
         }
