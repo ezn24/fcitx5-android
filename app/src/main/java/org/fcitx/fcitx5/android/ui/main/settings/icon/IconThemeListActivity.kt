@@ -55,6 +55,25 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.share.QrScanOptions
 import splitties.dimensions.dp
 import splitties.resources.styledColor
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 class IconThemeListActivity : AppCompatActivity() {
     private companion object {
         private const val MENU_IMPORT_JSON = 2
@@ -67,13 +86,13 @@ class IconThemeListActivity : AppCompatActivity() {
 
     private val themes get() = IconThemeManager.iconThemes
     private val builtinDefault = IconTheme.default()
-    private val adapter = ThemeAdapter()
+    private var revision by androidx.compose.runtime.mutableIntStateOf(0)
     private val qrChunkCollector = QrChunkCollector()
 
     private val onListChangeListener = IconThemeManager.OnIconThemeListChangeListener { refreshThemes() }
     private val onThemeChangeListener = IconThemeManager.OnIconThemeChangeListener { refreshThemes() }
     private val onKeyboardThemeChangeListener = ThemeManager.OnThemeChangeListener {
-        adapter.notifyDataSetChanged()
+        revision++
     }
 
     private val jsonImportLauncher = registerForActivityResult(
@@ -110,29 +129,7 @@ class IconThemeListActivity : AppCompatActivity() {
         IconThemeManager.addOnChangedListener(onThemeChangeListener)
         ThemeManager.addOnChangedListener(onKeyboardThemeChangeListener)
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        val toolbar = Toolbar(this).apply {
-            title = getString(R.string.icon_theme)
-            setBackgroundColor(styledColor(android.R.attr.colorPrimary))
-        }
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        root.addView(toolbar)
-
-        val recyclerView = RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(this@IconThemeListActivity, 3)
-            adapter = this@IconThemeListActivity.adapter
-        }
-        root.addView(recyclerView, LinearLayout.LayoutParams(matchParent, 0, 1f))
-
-        setContentView(root)
-
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            toolbar.updatePadding(top = statusTop)
-            insets
-        }
+        setContent { Screen() }
     }
 
     override fun onSupportNavigateUp(): Boolean {
@@ -145,29 +142,6 @@ class IconThemeListActivity : AppCompatActivity() {
         IconThemeManager.removeOnListChangeListener(onListChangeListener)
         IconThemeManager.removeOnChangedListener(onThemeChangeListener)
         ThemeManager.removeOnChangedListener(onKeyboardThemeChangeListener)
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(Menu.NONE, MENU_IMPORT_JSON, Menu.NONE, getString(R.string.icon_theme_import_json))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_IMPORT_QR_SCAN, Menu.NONE, getString(R.string.text_keyboard_layout_qr_import_scan))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_IMPORT_QR_IMAGE, Menu.NONE, getString(R.string.icon_theme_import_qr_image))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_IMPORT_ZIP, Menu.NONE, getString(R.string.icon_theme_import_zip))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(Menu.NONE, MENU_SHARE_ICON_THEME, Menu.NONE, getString(R.string.icon_theme_share_title))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        MENU_IMPORT_JSON -> { jsonImportLauncher.launch("application/json"); true }
-        MENU_IMPORT_QR_SCAN -> { startCameraScanImport(); true }
-        MENU_IMPORT_QR_IMAGE -> { qrImageImportLauncher.launch("image/*"); true }
-        MENU_IMPORT_ZIP -> { zipImportLauncher.launch("application/zip"); true }
-        MENU_SHARE_ICON_THEME -> { promptShareTheme(); true }
-        else -> super.onOptionsItemSelected(item)
     }
 
     private fun importJson(uri: Uri) {
@@ -285,52 +259,78 @@ class IconThemeListActivity : AppCompatActivity() {
     }
 
     private fun refreshThemes() {
-        adapter.notifyDataSetChanged()
+        revision++
     }
 
-    private inner class ThemeAdapter : RecyclerView.Adapter<ThemeAdapter.VH>() {
-        private val NEW_ITEM = 0
-        private val THEME_OFFSET = 1
-
-        override fun getItemCount() = themes.size + THEME_OFFSET
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            return VH(ThemeThumbnailUi(parent.context, this@IconThemeListActivity))
-        }
-
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            when (position) {
-                NEW_ITEM -> holder.ui.bindNew()
-                else -> {
-                    val theme = themes[position - THEME_OFFSET]
-                    val isActive = theme.name == IconThemeManager.activeTheme.name
-                    val isDefault = theme.name == builtinDefault.name
-                    holder.ui.bind(theme, isActive, isDefault)
-                    holder.ui.setEditAction(
-                        visible = !isDefault,
-                        onClick = {
-                            startActivity(
-                                Intent(this@IconThemeListActivity, IconThemeEditorActivity::class.java)
-                                    .putExtra("icon_theme_name", theme.name)
+    @androidx.compose.runtime.Composable
+    private fun Screen() {
+        val rev = revision
+        var menuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        SettingsScaffold(
+            title = androidx.compose.ui.res.stringResource(R.string.icon_theme),
+            onBack = { finish() },
+            actions = {
+                IconButton(onClick = { menuOpen = true }) { Text("⋮") }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text(getString(R.string.icon_theme_import_json)) },
+                        onClick = { menuOpen = false; jsonImportLauncher.launch("application/json") })
+                    DropdownMenuItem(text = { Text(getString(R.string.text_keyboard_layout_qr_import_scan)) },
+                        onClick = { menuOpen = false; startCameraScanImport() })
+                    DropdownMenuItem(text = { Text(getString(R.string.icon_theme_import_qr_image)) },
+                        onClick = { menuOpen = false; qrImageImportLauncher.launch("image/*") })
+                    DropdownMenuItem(text = { Text(getString(R.string.icon_theme_import_zip)) },
+                        onClick = { menuOpen = false; zipImportLauncher.launch("application/zip") })
+                    DropdownMenuItem(text = { Text(getString(R.string.icon_theme_share_title)) },
+                        onClick = { menuOpen = false; promptShareTheme() })
+                }
+            }
+        ) { padding ->
+            val list = androidx.compose.runtime.remember(rev) { themes.toList() }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(112.dp),
+                contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(padding).fillMaxSize()
+            ) {
+                item(key = "new") {
+                    AndroidView(
+                        factory = { ctx ->
+                            ThemeThumbnailUi(ctx, this@IconThemeListActivity).also { it.bindNew() }.root.apply {
+                                setOnClickListener { showCreateThemeMenu() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                items(list.size, key = { list[it].name }) { index ->
+                    val theme = list[index]
+                    AndroidView(
+                        factory = { ctx -> ThemeThumbnailUi(ctx, this@IconThemeListActivity).also { it.root.tag = it }.root },
+                        update = { root ->
+                            val ui = root.tag as ThemeThumbnailUi
+                            val isActive = theme.name == IconThemeManager.activeTheme.name
+                            val isDefault = theme.name == builtinDefault.name
+                            ui.bind(theme, isActive, isDefault)
+                            ui.setEditAction(
+                                visible = !isDefault,
+                                onClick = {
+                                    startActivity(
+                                        Intent(this@IconThemeListActivity, IconThemeEditorActivity::class.java)
+                                            .putExtra("icon_theme_name", theme.name)
+                                    )
+                                }
                             )
-                        }
+                            root.setOnClickListener {
+                                IconThemeManager.activeTheme = theme
+                                refreshThemes()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
-            holder.ui.root.setOnClickListener {
-                when (position) {
-                    NEW_ITEM -> showCreateThemeMenu()
-                    else -> {
-                        val theme = themes[position - THEME_OFFSET]
-                        IconThemeManager.activeTheme = theme
-                        refreshThemes()
-                    }
-                }
-            }
-            holder.ui.root.setOnLongClickListener(null)
         }
-
-        inner class VH(val ui: ThemeThumbnailUi) : RecyclerView.ViewHolder(ui.root)
     }
 
     private fun showCreateThemeMenu() {

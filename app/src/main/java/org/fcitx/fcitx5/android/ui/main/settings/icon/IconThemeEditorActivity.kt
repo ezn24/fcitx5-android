@@ -40,6 +40,24 @@ import splitties.resources.color
 import splitties.dimensions.dp
 import splitties.resources.styledColor
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+
 class IconThemeEditorActivity : AppCompatActivity() {
     private companion object {
         private const val MENU_DELETE = 1
@@ -48,12 +66,11 @@ class IconThemeEditorActivity : AppCompatActivity() {
     }
 
     private var theme: IconTheme = IconTheme.default()
-    private var themeName = ""
+    private var themeName by androidx.compose.runtime.mutableStateOf("")
+    private var revision by androidx.compose.runtime.mutableIntStateOf(0)
     private var isEditingExisting = false
     private var originalName = ""
-    private var saveMenuItem: MenuItem? = null
 
-    private val adapter = SlotAdapter()
     private val mutableIcons = mutableMapOf<String, String>()
 
     private val iconPickerLauncher = registerForActivityResult(
@@ -84,64 +101,56 @@ class IconThemeEditorActivity : AppCompatActivity() {
         }
         mutableIcons.putAll(theme.icons)
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        val toolbar = Toolbar(this).apply {
-            setBackgroundColor(styledColor(android.R.attr.colorPrimary))
-        }
-        root.addView(toolbar, LinearLayout.LayoutParams(matchParent, wrapContent))
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = themeName
-
-        val recyclerView = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@IconThemeEditorActivity)
-            adapter = this@IconThemeEditorActivity.adapter
-            layoutParams = LinearLayout.LayoutParams(matchParent, 0, 1f)
-        }
-        root.addView(recyclerView, LinearLayout.LayoutParams(matchParent, 0, 1f))
-
-        setContentView(root)
-
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            toolbar.updatePadding(top = statusTop)
-            insets
-        }
-        refreshSaveButtonState()
+        setContent { Screen() }
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        val normalIconTint = ColorStateList.valueOf(styledColor(android.R.attr.colorControlNormal))
-        if (isEditingExisting) {
-            menu.add(Menu.NONE, MENU_DELETE, Menu.NONE, getString(R.string.delete))
-                .setIcon(R.drawable.ic_baseline_delete_24)
-                .setIconTintList(ColorStateList.valueOf(color(R.color.red_400)))
-                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+    @androidx.compose.runtime.Composable
+    private fun Screen() {
+        val rev = revision
+        val dirty = androidx.compose.runtime.remember(rev, themeName) { hasUnsavedChanges() }
+        SettingsScaffold(
+            title = themeName,
+            onBack = { finish() },
+            actions = {
+                if (isEditingExisting) {
+                    IconButton(onClick = { promptDeleteTheme() }) {
+                        Icon(painterResource(R.drawable.ic_baseline_delete_24), null, tint = Color(color(R.color.red_400)))
+                    }
+                }
+                IconButton(onClick = { promptRenameTheme() }) {
+                    Icon(painterResource(R.drawable.ic_baseline_edit_24), null)
+                }
+                IconButton(onClick = { saveTheme() }, enabled = dirty) {
+                    Icon(painterResource(R.drawable.ic_baseline_check_24), null)
+                }
+            }
+        ) { padding ->
+            val items = androidx.compose.runtime.remember(rev) { allFlattenedSlots.toList() }
+            LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+                items(items.size) { index ->
+                    val item = items[index]
+                    if (item is SectionHeader) {
+                        Text(
+                            getString(R.string.icon_theme_customized, item.title, item.customCount),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                        )
+                    } else {
+                        val slot = item as String
+                        AndroidView(
+                            factory = { ctx -> SlotRowUi(ctx).also { it.root.tag = it } .root },
+                            update = { root ->
+                                val ui = root.tag as SlotRowUi
+                                ui.bind(slot, mutableIcons[slot], getDefaultIconResForSlot(slot))
+                                root.setOnClickListener { showIconSelector(slot) }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
         }
-        menu.add(Menu.NONE, MENU_RENAME, Menu.NONE, getString(R.string.theme_name))
-            .setIcon(R.drawable.ic_baseline_edit_24)
-            .setIconTintList(normalIconTint)
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        saveMenuItem = menu.add(Menu.NONE, MENU_SAVE, Menu.NONE, getString(R.string.save)).apply {
-            setIcon(R.drawable.ic_baseline_check_24)
-            iconTintList = normalIconTint
-            setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        }
-        refreshSaveButtonState()
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        MENU_DELETE -> { promptDeleteTheme(); true }
-        MENU_RENAME -> { promptRenameTheme(); true }
-        MENU_SAVE -> { saveTheme(); true }
-        else -> super.onOptionsItemSelected(item)
-    }
-
-    override fun onSupportNavigateUp(): Boolean {
-        finish()
-        return true
     }
 
     private fun generateDefaultName(): String {
@@ -310,8 +319,7 @@ class IconThemeEditorActivity : AppCompatActivity() {
     }
 
     private fun notifySlotChanged(slot: String) {
-        val pos = allFlattenedSlots.indexOf(slot)
-        if (pos >= 0) adapter.notifyItemChanged(pos)
+        revision++
         refreshSaveButtonState()
     }
 
@@ -322,9 +330,7 @@ class IconThemeEditorActivity : AppCompatActivity() {
     }
 
     private fun refreshSaveButtonState() {
-        val enabled = hasUnsavedChanges()
-        saveMenuItem?.isEnabled = enabled
-        saveMenuItem?.icon?.alpha = if (enabled) 255 else 90
+        revision++
     }
 
     private fun promptRenameTheme() {
@@ -355,7 +361,6 @@ class IconThemeEditorActivity : AppCompatActivity() {
                 }
                 if (themeName != newName) {
                     themeName = newName
-                    supportActionBar?.title = themeName
                     refreshSaveButtonState()
                 }
                 dialog.dismiss()
@@ -392,56 +397,6 @@ class IconThemeEditorActivity : AppCompatActivity() {
             result.addAll(slots)
         }
         result
-    }
-
-    private inner class SlotAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-        private val VIEW_HEADER = 0
-        private val VIEW_SLOT = 1
-
-        override fun getItemViewType(position: Int): Int =
-            if (allFlattenedSlots[position] is SectionHeader) VIEW_HEADER else VIEW_SLOT
-
-        override fun getItemCount(): Int = allFlattenedSlots.size
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-            return when (viewType) {
-                VIEW_HEADER -> {
-                    val tv = TextView(parent.context).apply {
-                        setPadding(dp(16), dp(12), dp(16), dp(4))
-                        textSize = 14f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(styledColor(android.R.attr.colorAccent))
-                        layoutParams = RecyclerView.LayoutParams(matchParent, wrapContent)
-                    }
-                    object : RecyclerView.ViewHolder(tv) {}
-                }
-                else -> {
-                    val ui = SlotRowUi(parent.context)
-                    ui.root.layoutParams = RecyclerView.LayoutParams(matchParent, wrapContent)
-                    SlotViewHolder(ui)
-                }
-            }
-        }
-
-        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            val item = allFlattenedSlots[position]
-            when {
-                item is SectionHeader -> {
-                    val tv = holder.itemView as TextView
-                    tv.text = getString(R.string.icon_theme_customized, item.title, item.customCount)
-                }
-                holder is SlotViewHolder -> {
-                    holder.bind(item as String)
-                }
-            }
-        }
-    }
-
-    private inner class SlotViewHolder(val ui: SlotRowUi) : RecyclerView.ViewHolder(ui.root) {
-        fun bind(slot: String) {
-            ui.bind(slot, mutableIcons[slot], getDefaultIconResForSlot(slot))
-            ui.root.setOnClickListener { showIconSelector(slot) }
-        }
     }
 
     private fun showIconSelector(slot: String) {
