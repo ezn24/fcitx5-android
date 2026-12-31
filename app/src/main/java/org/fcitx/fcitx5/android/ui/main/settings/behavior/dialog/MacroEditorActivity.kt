@@ -58,6 +58,29 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
 
 class MacroEditorActivity : AppCompatActivity() {
 
@@ -72,34 +95,11 @@ class MacroEditorActivity : AppCompatActivity() {
         var code: String = ""
     )
 
-    private val stepsRecyclerView by lazy {
-        RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MacroEditorActivity)
-            addItemDecoration(SimpleDividerItemDecoration(this@MacroEditorActivity))
-            layoutParams = LinearLayout.LayoutParams(matchParent, 0).apply { weight = 1f }
-        }
-    }
-
-    private val addStepButton by lazy {
-        TextView(this).apply {
-            text = getString(R.string.macro_editor_add_step)
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            backgroundColor = styledColor(android.R.attr.colorButtonNormal)
-            setOnClickListener { addNewStep() }
-        }
-    }
-
-    private val container by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-    }
-
     private val steps = mutableListOf<MacroStepData>()
     private var availableLayoutTargets: List<String> = emptyList()
-    private lateinit var stepsAdapter: StepsAdapter
+    private var revision by androidx.compose.runtime.mutableIntStateOf(0)
+    private var scrollTick by androidx.compose.runtime.mutableIntStateOf(0)
+    private val dialogs by lazy { StepDialogs() }
 
     // Save original data for comparison
     private var originalSteps: List<Map<*, *>>? = null
@@ -642,9 +642,6 @@ class MacroEditorActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
         
-        container.addView(stepsRecyclerView)
-        container.addView(addStepButton)
-
         val eventType = intent.getStringExtra(EXTRA_EVENT_TYPE) ?: "Tap Event"
         titleState = getString(R.string.macro_editor_title, eventType)
         setContent {
@@ -657,7 +654,7 @@ class MacroEditorActivity : AppCompatActivity() {
                     }
                 }
             ) { padding ->
-                AndroidView(factory = { container }, modifier = Modifier.padding(padding).fillMaxSize())
+                StepsScreen(padding)
             }
         }
 
@@ -687,12 +684,6 @@ class MacroEditorActivity : AppCompatActivity() {
 
         updateSaveButtonState()
         
-        stepsAdapter = StepsAdapter()
-        stepsRecyclerView.adapter = stepsAdapter
-        
-        // RecyclerView bottom padding should be large enough to keep the last item divider visible
-        stepsRecyclerView.setPadding(0, 0, 0, dp(16))
-        stepsRecyclerView.clipToPadding = false
 
     }
 
@@ -872,8 +863,8 @@ class MacroEditorActivity : AppCompatActivity() {
         }
 
         steps.add(MacroStepData())
-        stepsAdapter.notifyItemInserted(steps.size - 1)
-        stepsRecyclerView.scrollToPosition(steps.size - 1)
+        revision++
+        scrollTick++
         updateSaveButtonState()
     }
 
@@ -1065,444 +1056,247 @@ class MacroEditorActivity : AppCompatActivity() {
         saveEnabled = hasChanges
     }
 
-    inner class StepsAdapter : RecyclerView.Adapter<StepViewHolder>() {
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): StepViewHolder {
-            return StepViewHolder(LinearLayout(this@MacroEditorActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(8), dp(8), dp(8), 0)  // Bottom padding is 0
-                layoutParams = RecyclerView.LayoutParams(
-                    RecyclerView.LayoutParams.MATCH_PARENT,
-                    RecyclerView.LayoutParams.WRAP_CONTENT
-                )
-            })
-        }
+    // ---------------------------------------------------------------- Compose UI
 
-        override fun onBindViewHolder(holder: StepViewHolder, position: Int) {
-            holder.bind(steps[position])
+    @androidx.compose.runtime.Composable
+    private fun StepsScreen(padding: PaddingValues) {
+        val rev = revision
+        val items = androidx.compose.runtime.remember(rev) { steps.toList() }
+        val listState = rememberLazyListState()
+        androidx.compose.runtime.LaunchedEffect(scrollTick) {
+            if (scrollTick > 0 && items.isNotEmpty()) listState.animateScrollToItem(items.size - 1)
         }
-
-        override fun getItemCount() = steps.size
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                state = listState,
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                itemsIndexed(items, key = { _, step -> System.identityHashCode(step) }) { _, step ->
+                    StepRow(step, rev)
+                    HorizontalDivider()
+                }
+            }
+            FilledTonalButton(
+                onClick = { addNewStep() },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(stringResource(R.string.macro_editor_add_step))
+            }
+        }
     }
 
-    inner class StepViewHolder(private val container: LinearLayout) : RecyclerView.ViewHolder(container) {
-        private lateinit var keysFlow: FlowLayout
-        private lateinit var typeSpinner: Spinner
-        private lateinit var textEditContainer: LinearLayout
-        private lateinit var deleteBtn: TextView
+    private val stepTypeLabels = listOf(
+        R.string.macro_editor_step_type_tap,
+        R.string.macro_editor_step_type_shortcut,
+        R.string.macro_editor_step_type_edit,
+        R.string.macro_editor_step_type_app,
+        R.string.macro_editor_step_type_layer,
+        R.string.macro_editor_step_type_down,
+        R.string.macro_editor_step_type_up,
+        R.string.macro_editor_step_type_text
+    )
 
-        fun bind(step: MacroStepData) {
-            container.removeAllViews()
-            if (step.type == "layer") {
-                ensureLayerMode(step)
-            }
-
-            // Content row: [type spinner] [key FlowLayout container (weight=1f)] [text input for text type]
-            val contentRow = LinearLayout(this@MacroEditorActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, wrapContent).apply {
-                    weight = 1f  // contentRow takes remaining space and pushes deleteBtn to the far right
-                }
-            }
-
-            // Type selector
-            typeSpinner = Spinner(this@MacroEditorActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(wrapContent, wrapContent)
-            }
-            val typeAdapter = ArrayAdapter(
-                this@MacroEditorActivity,
-                android.R.layout.simple_spinner_item,
-                arrayOf(
-                    getString(R.string.macro_editor_step_type_tap),
-                    getString(R.string.macro_editor_step_type_shortcut),
-                    getString(R.string.macro_editor_step_type_edit),
-                    getString(R.string.macro_editor_step_type_app),
-                    getString(R.string.macro_editor_step_type_layer),
-                    getString(R.string.macro_editor_step_type_down),
-                    getString(R.string.macro_editor_step_type_up),
-                    getString(R.string.macro_editor_step_type_text)
-                )
-            )
-            typeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            typeSpinner.adapter = typeAdapter
-            typeSpinner.setSelection(STEP_TYPES.indexOf(step.type))
-            contentRow.addView(typeSpinner)
-
-            // Key FlowLayout container - use weight=1f to take remaining space
-            val keysFlowContainer = LinearLayout(this@MacroEditorActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, wrapContent).apply {
-                    weight = 1f
-                }
-            }
-
-            keysFlow = FlowLayout(this@MacroEditorActivity).apply {
-                setPadding(0, dp(4), 0, dp(4))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-            keysFlowContainer.addView(keysFlow)
-            contentRow.addView(keysFlowContainer)
-
-            // Text input (text type) - placed inside keysFlowContainer
-            textEditContainer = LinearLayout(this@MacroEditorActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                visibility = View.GONE  // hidden initially, controlled by updateVisibility
-                setPadding(0, dp(4), 0, dp(4))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-
-            val textEdit = EditText(this@MacroEditorActivity).apply {
-                setText(step.text)
-                hint = if (step.type == "layer") {
-                    getString(R.string.macro_editor_layer_target_hint)
-                } else {
-                    null
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                // Observe text changes and sync to step
-                addTextChangedListener(object : android.text.TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: android.text.Editable?) {
-                        step.text = s?.toString() ?: ""
-                        updateSaveButtonState()
-                    }
-                })
-            }
-            textEditContainer.addView(textEdit)
-            keysFlowContainer.addView(textEditContainer)
-
-            // Add contentRow to container (outermost layer)
-            container.addView(contentRow)
-
-            // Delete-step button - on the far right of container (pushed by contentRow weight=1f)
-            deleteBtn = TextView(this@MacroEditorActivity).apply {
-                text = "🗑"
-                textSize = 14f
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                minWidth = dp(36)
-                setOnClickListener {
-                    AlertDialog.Builder(this@MacroEditorActivity)
-                        .setTitle(R.string.macro_editor_delete_step_title)
-                        .setMessage(R.string.macro_editor_delete_step_message)
-                        .setPositiveButton(R.string.macro_editor_delete) { _, _ ->
-                            val removeIndex = steps.indexOfFirst { it === step }
-                                .takeIf { it >= 0 }
-                                ?: bindingAdapterPosition.takeIf { it != RecyclerView.NO_POSITION && it in steps.indices }
-                                ?: return@setPositiveButton
-                            steps.removeAt(removeIndex)
-                            stepsAdapter.notifyItemRemoved(removeIndex)
-                            updateSaveButtonState()
-                        }
-                        .setNegativeButton(R.string.macro_editor_cancel, null)
-                        .show()
-                }
-            }
-            container.addView(deleteBtn, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER_VERTICAL
-            })
-
-            // Update UI visibility
-            val textEditDefaultKeyListener = textEdit.keyListener
-            updateVisibility(step)
-            configureTextEditorForType(step, textEdit, textEditDefaultKeyListener)
-
-            // Render key chips
-            renderKeys(step)
-
-            // Type switch listener
-            typeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                    val oldType = step.type
-                    val newType = STEP_TYPES[pos]
-                    val oldUsesText = oldType in listOf("text", "layer")
-                    val newUsesText = newType in listOf("text", "layer")
-                    
-                    // Check if type change would clear data
-                    val willClearData = ((oldType == "edit" || oldType == "app") &&
-                        newType != oldType && step.keys.isNotEmpty()) ||
-                                        ((newType == "edit" || newType == "app") &&
-                                            oldType != newType && step.keys.isNotEmpty()) ||
-                                        (oldUsesText && !newUsesText && step.text.isNotEmpty()) ||
-                                        (!oldUsesText && newUsesText && step.text.isNotEmpty())
-                    
-                    if (willClearData) {
-                        // Show confirmation dialog before clearing data
-                        AlertDialog.Builder(this@MacroEditorActivity)
-                            .setTitle(R.string.macro_editor_type_change_title)
-                            .setMessage(R.string.macro_editor_type_change_message)
-                            .setPositiveButton(R.string.macro_editor_confirm) { _, _ ->
-                                step.type = newType
-                                // Clear old data when switching types
-                                if ((oldType == "edit" || oldType == "app") && newType != oldType) {
-                                    step.keys.clear()
-                                }
-                                if ((newType == "edit" || newType == "app") && oldType != newType) {
-                                    step.keys.clear()
-                                }
-                                if (oldType == "text" && newType != "text") {
-                                    step.text = ""
-                                }
-                                if (!oldUsesText && newUsesText) {
-                                    step.keys.clear()
-                                }
-                                if (oldUsesText && !newUsesText) {
-                                    step.text = ""
-                                }
-                                if (newType == "layer") {
-                                    ensureLayerMode(step)
-                                }
-                                textEdit.hint = if (step.type == "layer") {
-                                    getString(R.string.macro_editor_layer_target_hint)
-                                } else {
-                                    null
-                                }
-                                updateVisibility(step)
-                                configureTextEditorForType(step, textEdit, textEditDefaultKeyListener)
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }
-                            .setNegativeButton(R.string.macro_editor_cancel) { _, _ ->
-                                // Revert spinner to old type
-                                typeSpinner.setSelection(STEP_TYPES.indexOf(oldType))
-                            }
-                            .setOnCancelListener {
-                                // Revert spinner to old type when dialog is cancelled
-                                typeSpinner.setSelection(STEP_TYPES.indexOf(oldType))
-                            }
-                            .show()
-                    } else {
-                        // No data will be cleared, proceed with type change
-                        step.type = newType
-                        if (newType == "layer") {
-                            ensureLayerMode(step)
-                        }
-                        textEdit.hint = if (step.type == "layer") {
-                            getString(R.string.macro_editor_layer_target_hint)
-                        } else {
-                            null
-                        }
-                        updateVisibility(step)
-                        configureTextEditorForType(step, textEdit, textEditDefaultKeyListener)
-                        renderKeys(step)
-                        updateSaveButtonState()
-                    }
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        
-        private fun updateVisibility(step: MacroStepData) {
-            // Only text type uses inline EditText. Layer uses compact chip + pickers.
-            keysFlow.visibility = if (step.type == "text") View.GONE else View.VISIBLE
-            textEditContainer.visibility = if (step.type == "text") View.VISIBLE else View.GONE
-        }
-
-        private fun configureTextEditorForType(
-            step: MacroStepData,
-            textEdit: EditText,
-            defaultKeyListener: android.text.method.KeyListener?
+    @androidx.compose.runtime.Composable
+    private fun StepRow(step: MacroStepData, rev: Int) {
+        var typeMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        if (step.type == "layer") ensureLayerMode(step)
+        Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (step.type == "text") {
-                textEdit.keyListener = defaultKeyListener
-                textEdit.isFocusable = true
-                textEdit.isFocusableInTouchMode = true
-                textEdit.isCursorVisible = true
-                textEdit.isLongClickable = true
-                textEdit.setOnClickListener(null)
-            } else {
-                textEdit.keyListener = null
-                textEdit.isFocusable = false
-                textEdit.isFocusableInTouchMode = false
-                textEdit.isCursorVisible = false
-                textEdit.isLongClickable = false
-                textEdit.setOnClickListener(null)
+            Box {
+                TextButton(onClick = { typeMenu = true }) {
+                    val idx = STEP_TYPES.indexOf(step.type).coerceAtLeast(0)
+                    Text(stringResource(stepTypeLabels[idx]) + " ▾")
+                }
+                DropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }) {
+                    STEP_TYPES.forEachIndexed { i, type ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(stepTypeLabels[i])) },
+                            onClick = { typeMenu = false; changeStepType(step, type) }
+                        )
+                    }
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                if (step.type == "text") {
+                    var text by androidx.compose.runtime.remember(step) {
+                        androidx.compose.runtime.mutableStateOf(step.text)
+                    }
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = {
+                            text = it
+                            step.text = it
+                            updateSaveButtonState()
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    )
+                } else {
+                    StepKeys(step)
+                }
+            }
+            IconButton(onClick = { confirmDeleteStep(step) }) { Text("🗑") }
+        }
+    }
+
+    @kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @androidx.compose.runtime.Composable
+    private fun StepKeys(step: MacroStepData) {
+        val isShortcut = step.type == "shortcut"
+        val scheme = MaterialTheme.colorScheme
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            step.keys.forEach { key ->
+                val label = when (step.type) {
+                    "app" -> dialogs.getAppActionLabel(key.code)
+                    "layer" -> dialogs.getLayerActionLabel(normalizeLayerMode(key.code), step.text)
+                    else -> if (key.keyType == "fcitx") getFcitxKeyDisplayName(key.code) else key.code
+                }
+                val highlight = isShortcut && !isModifierKey(key.code)
+                KeyChip(
+                    label = label,
+                    color = if (highlight) scheme.primaryContainer else scheme.surfaceVariant,
+                    onClick = { onKeyChipClick(step, key) }
+                )
+            }
+            val canAddKey = step.type in listOf("tap", "shortcut", "down", "up")
+            val canPick = step.type in listOf("edit", "app", "layer") && step.keys.isEmpty()
+            if (canAddKey || canPick) {
+                KeyChip(label = "+", color = scheme.primaryContainer, bold = true, onClick = { onAddChipClick(step) })
             }
         }
+    }
 
-        
-        private fun renderKeys(step: MacroStepData) {
-            keysFlow.removeAllViews()
-            step.keys.forEachIndexed { index, key ->
-                val isShortcutType = step.type == "shortcut"
-                val isEditType = step.type == "edit"
-                val isAppType = step.type == "app"
-                val isLayerType = step.type == "layer"
-                val isModifier = isModifierKey(key.code)
-
-                // Chip color: shortcut modifier keys use gray, target key uses primary; edit uses button normal
-                val chipColor = when {
-                    isShortcutType && isModifier -> styledColor(android.R.attr.colorButtonNormal)
-                    isShortcutType && !isModifier -> styledColor(android.R.attr.colorPrimary)
-                    isEditType -> styledColor(android.R.attr.colorButtonNormal)
-                    else -> styledColor(android.R.attr.colorButtonNormal)
-                }
-
-                val keyChip = TextView(this@MacroEditorActivity).apply {
-                    text = when {
-                        isAppType -> getAppActionLabel(key.code)
-                        isLayerType -> getLayerActionLabel(normalizeLayerMode(key.code), step.text)
-                        key.keyType == "fcitx" -> getFcitxKeyDisplayName(key.code)
-                        else -> key.code
-                    }
-                    textSize = 14f
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    gravity = Gravity.CENTER
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(chipColor)
-                        setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                        cornerRadius = dp(4).toFloat()
-                    }
-                    layoutParams = ViewGroup.MarginLayoutParams(wrapContent, wrapContent).apply {
-                        rightMargin = dp(6)
-                        bottomMargin = dp(4)
-                        topMargin = dp(4)
-                    }
-                    setOnClickListener {
-                        if (isEditType) {
-                            // Edit type: click to select action
-                            showClipboardActionPicker { selectedAction ->
-                                step.keys.clear()
-                                step.keys.add(KeyData(keyType = "fcitx", code = selectedAction))
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }
-                        } else if (isAppType) {
-                            showAppActionPicker { selectedAction ->
-                                step.keys.clear()
-                                step.keys.add(KeyData(keyType = "fcitx", code = selectedAction))
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }
-                        } else if (isLayerType) {
-                            showLayerModeThenTargetPicker(
-                                currentMode = normalizeLayerMode(key.code),
-                                currentTarget = step.text
-                            ) { selectedMode, selectedTarget ->
-                                step.keys.clear()
-                                step.keys.add(KeyData(keyType = "fcitx", code = selectedMode))
-                                step.text = selectedTarget
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }
-                        } else {
-                            // Other types: tap to edit
-                            showEditKeyDialog(step, key, onSuccess = {
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }, onCancel = {})
-                        }
-                    }
-                }
-                keysFlow.addView(keyChip)
-            }
-
-            // Add-key button - show add key for tap/shortcut/down/up; for edit show only [+]
-            if (step.type in listOf("tap", "shortcut", "down", "up")) {
-                val addKeyChip = TextView(this@MacroEditorActivity).apply {
-                    text = "+"
-                    textSize = 14f
-                    setTypeface(null, android.graphics.Typeface.BOLD)
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    gravity = Gravity.CENTER
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(styledColor(android.R.attr.colorPrimary))
-                        setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                        cornerRadius = dp(4).toFloat()
-                    }
-                    layoutParams = ViewGroup.MarginLayoutParams(wrapContent, wrapContent).apply {
-                        rightMargin = dp(6)
-                        bottomMargin = dp(4)
-                        topMargin = dp(4)
-                    }
-                    setOnClickListener {
-                        val newKey = KeyData()
-                        showEditKeyDialog(step, newKey, onSuccess = {
-                            // Check if the key already exists
-                            val isDuplicate = step.keys.any {
-                                it.keyType == newKey.keyType && it.code == newKey.code
-                            }
-                            if (isDuplicate) {
-                                Toast.makeText(this@MacroEditorActivity, getString(R.string.macro_editor_key_duplicate, newKey.code), Toast.LENGTH_SHORT).show()
-                            } else {
-                                step.keys.add(newKey)
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }
-                        }, onCancel = {})
-                    }
-                }
-                keysFlow.addView(addKeyChip)
-            } else if ((step.type == "edit" || step.type == "app" || step.type == "layer") && step.keys.isEmpty()) {
-                // Edit/App/Layer type: show [+] button when empty
-                val addClipboardChip = TextView(this@MacroEditorActivity).apply {
-                    text = "+"
-                    textSize = 14f
-                    setTypeface(null, android.graphics.Typeface.BOLD)
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    gravity = Gravity.CENTER
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(styledColor(android.R.attr.colorPrimary))
-                        setStroke(dp(1), styledColor(android.R.attr.colorControlNormal))
-                        cornerRadius = dp(4).toFloat()
-                    }
-                    layoutParams = ViewGroup.MarginLayoutParams(wrapContent, wrapContent).apply {
-                        rightMargin = dp(6)
-                        bottomMargin = dp(4)
-                        topMargin = dp(4)
-                    }
-                    setOnClickListener {
-                        if (step.type == "edit") {
-                            showClipboardActionPicker { selectedAction ->
-                                step.keys.clear()
-                                step.keys.add(KeyData(keyType = "fcitx", code = selectedAction))
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }
-                        } else if (step.type == "app") {
-                            showAppActionPicker { selectedAction ->
-                                step.keys.clear()
-                                step.keys.add(KeyData(keyType = "fcitx", code = selectedAction))
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }
-                        } else {
-                            showLayerModeThenTargetPicker(
-                                currentMode = normalizeLayerMode(step.keys.firstOrNull()?.code),
-                                currentTarget = step.text
-                            ) { selectedMode, selectedTarget ->
-                                step.keys.clear()
-                                step.keys.add(KeyData(keyType = "fcitx", code = selectedMode))
-                                step.text = selectedTarget
-                                renderKeys(step)
-                                updateSaveButtonState()
-                            }
-                        }
-                    }
-                }
-                keysFlow.addView(addClipboardChip)
-            }
-            // When edit type already has an action: hide [+], tap chip to reselect
+    @androidx.compose.runtime.Composable
+    private fun KeyChip(label: String, color: Color, bold: Boolean = false, onClick: () -> Unit) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(8.dp),
+            color = color,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Text(
+                label,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
+    }
 
+    private fun applySelection(step: MacroStepData, code: String) {
+        step.keys.clear()
+        step.keys.add(KeyData(keyType = "fcitx", code = code))
+        revision++
+        updateSaveButtonState()
+    }
+
+    private fun pickLayer(step: MacroStepData) {
+        dialogs.showLayerModeThenTargetPicker(
+            currentMode = normalizeLayerMode(step.keys.firstOrNull()?.code),
+            currentTarget = step.text
+        ) { mode, target ->
+            step.keys.clear()
+            step.keys.add(KeyData(keyType = "fcitx", code = mode))
+            step.text = target
+            revision++
+            updateSaveButtonState()
+        }
+    }
+
+    private fun onKeyChipClick(step: MacroStepData, key: KeyData) {
+        when (step.type) {
+            "edit" -> dialogs.showClipboardActionPicker { applySelection(step, it) }
+            "app" -> dialogs.showAppActionPicker { applySelection(step, it) }
+            "layer" -> pickLayer(step)
+            else -> dialogs.showEditKeyDialog(step, key, onSuccess = {
+                revision++
+                updateSaveButtonState()
+            }, onCancel = {})
+        }
+    }
+
+    private fun onAddChipClick(step: MacroStepData) {
+        when (step.type) {
+            "edit" -> dialogs.showClipboardActionPicker { applySelection(step, it) }
+            "app" -> dialogs.showAppActionPicker { applySelection(step, it) }
+            "layer" -> pickLayer(step)
+            else -> {
+                val newKey = KeyData()
+                dialogs.showEditKeyDialog(step, newKey, onSuccess = {
+                    val isDuplicate = step.keys.any { it.keyType == newKey.keyType && it.code == newKey.code }
+                    if (isDuplicate) {
+                        Toast.makeText(this, getString(R.string.macro_editor_key_duplicate, newKey.code), Toast.LENGTH_SHORT).show()
+                    } else {
+                        step.keys.add(newKey)
+                        revision++
+                        updateSaveButtonState()
+                    }
+                }, onCancel = {})
+            }
+        }
+    }
+
+    private fun confirmDeleteStep(step: MacroStepData) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.macro_editor_delete_step_title)
+            .setMessage(R.string.macro_editor_delete_step_message)
+            .setPositiveButton(R.string.macro_editor_delete) { _, _ ->
+                val index = steps.indexOfFirst { it === step }
+                if (index >= 0) {
+                    steps.removeAt(index)
+                    revision++
+                    updateSaveButtonState()
+                }
+            }
+            .setNegativeButton(R.string.macro_editor_cancel, null)
+            .show()
+    }
+
+    private fun changeStepType(step: MacroStepData, newType: String) {
+        val oldType = step.type
+        if (oldType == newType) return
+        val oldUsesText = oldType in listOf("text", "layer")
+        val newUsesText = newType in listOf("text", "layer")
+        val willClearData = ((oldType == "edit" || oldType == "app") && step.keys.isNotEmpty()) ||
+            ((newType == "edit" || newType == "app") && step.keys.isNotEmpty()) ||
+            (oldUsesText != newUsesText && step.text.isNotEmpty())
+        val apply = {
+            step.type = newType
+            if (oldType == "edit" || oldType == "app" || newType == "edit" || newType == "app") {
+                step.keys.clear()
+            }
+            if (oldType == "text") step.text = ""
+            if (!oldUsesText && newUsesText) step.keys.clear()
+            if (oldUsesText && !newUsesText) step.text = ""
+            if (newType == "layer") ensureLayerMode(step)
+            revision++
+            updateSaveButtonState()
+        }
+        if (willClearData) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.macro_editor_type_change_title)
+                .setMessage(R.string.macro_editor_type_change_message)
+                .setPositiveButton(R.string.macro_editor_confirm) { _, _ -> apply() }
+                .setNegativeButton(R.string.macro_editor_cancel, null)
+                .show()
+        } else {
+            apply()
+        }
+    }
+
+    // ---------------------------------------------------------------- Picker dialogs (still View dialogs)
+
+    inner class StepDialogs {
         /**
          * Show edit action picker
          */
-        private fun showClipboardActionPicker(onSelect: (String) -> Unit) {
+        fun showClipboardActionPicker(onSelect: (String) -> Unit) {
             val actions = arrayOf("copy", "cut", "paste", "selectAll", "undo", "redo")
             val actionLabels = arrayOf(
                 getString(R.string.macro_editor_action_copy),
@@ -1521,7 +1315,7 @@ class MacroEditorActivity : AppCompatActivity() {
                 .show()
         }
 
-        private fun showAppActionPicker(onSelect: (String) -> Unit) {
+        fun showAppActionPicker(onSelect: (String) -> Unit) {
             val actionIds = arrayOf(
                 "theme",
                 "icon_theme",
@@ -1605,7 +1399,7 @@ class MacroEditorActivity : AppCompatActivity() {
                 .show()
         }
 
-        private fun getAppActionLabel(actionId: String): String {
+        fun getAppActionLabel(actionId: String): String {
             return when (actionId) {
                 "theme" -> getString(R.string.theme)
                 "icon_theme" -> getString(R.string.icon_theme)
@@ -1646,7 +1440,7 @@ class MacroEditorActivity : AppCompatActivity() {
             }
         }
 
-        private fun showEditKeyDialog(step: MacroStepData, key: KeyData, onSuccess: () -> Unit, onCancel: () -> Unit) {
+        fun showEditKeyDialog(step: MacroStepData, key: KeyData, onSuccess: () -> Unit, onCancel: () -> Unit) {
             val dialogView = LinearLayout(this@MacroEditorActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -1748,7 +1542,7 @@ class MacroEditorActivity : AppCompatActivity() {
             dialog.show()
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 step.keys.remove(key)
-                renderKeys(step)
+                revision++
                 updateSaveButtonState()
                 dialog.dismiss()
             }
@@ -1771,7 +1565,7 @@ class MacroEditorActivity : AppCompatActivity() {
         /**
          * Show modifier key selector
          */
-        private fun showModifierPicker(currentModifiers: List<KeyData>, onSelect: (String) -> Unit) {
+        fun showModifierPicker(currentModifiers: List<KeyData>, onSelect: (String) -> Unit) {
             val availableModifiers = arrayOf(
                 "Ctrl_L", "Ctrl_R",
                 "Alt_L", "Alt_R",
@@ -1798,7 +1592,7 @@ class MacroEditorActivity : AppCompatActivity() {
             }
         }
 
-        private fun showLayerTargetPicker(currentTarget: String, onSelect: (String) -> Unit) {
+        fun showLayerTargetPicker(currentTarget: String, onSelect: (String) -> Unit) {
             val baseTargets = availableLayoutTargets.ifEmpty { emptyList() }
             val targets = buildList {
                 if (currentTarget.isNotBlank()) add(currentTarget)
@@ -1817,7 +1611,7 @@ class MacroEditorActivity : AppCompatActivity() {
                 .show()
         }
 
-        private fun showLayerModeThenTargetPicker(
+        fun showLayerModeThenTargetPicker(
             currentMode: String,
             currentTarget: String,
             onSelect: (mode: String, target: String) -> Unit
@@ -1833,7 +1627,7 @@ class MacroEditorActivity : AppCompatActivity() {
             }
         }
 
-        private fun getLayerModeLabel(mode: String): String {
+        fun getLayerModeLabel(mode: String): String {
             return when (normalizeLayerMode(mode)) {
                 "osl" -> getString(R.string.macro_editor_step_type_osl)
                 "back" -> getString(R.string.macro_editor_step_type_back)
@@ -1841,7 +1635,7 @@ class MacroEditorActivity : AppCompatActivity() {
             }
         }
 
-        private fun getLayerActionLabel(mode: String, target: String): String {
+        fun getLayerActionLabel(mode: String, target: String): String {
             val modeLabel = getLayerModeLabel(mode)
             return if (normalizeLayerMode(mode) != "back" && target.isNotBlank()) {
                 "$modeLabel -> $target"
@@ -1850,7 +1644,7 @@ class MacroEditorActivity : AppCompatActivity() {
             }
         }
 
-        private fun showLayerModePicker(currentMode: String, onSelect: (String) -> Unit) {
+        fun showLayerModePicker(currentMode: String, onSelect: (String) -> Unit) {
             val modes = arrayOf("to", "osl", "back")
             val labels = arrayOf(
                 getString(R.string.macro_editor_step_type_to),
