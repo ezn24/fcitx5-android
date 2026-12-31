@@ -6,7 +6,6 @@ package org.fcitx.fcitx5.android.ui.main.settings.theme
 
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,32 +13,47 @@ import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.os.Parcelable
-import android.text.InputType
-import android.view.Gravity
-import android.view.Menu
-import android.view.MenuItem
 import android.view.View
-import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.Toolbar
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updateLayoutParams
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import kotlinx.parcelize.Parcelize
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
 import org.fcitx.fcitx5.android.utils.parcelable
-import splitties.dimensions.dp
-import splitties.resources.styledColor
-import splitties.views.backgroundColor
-import splitties.views.setPaddingDp
 
 class ThemeColorEditorActivity : AppCompatActivity() {
 
@@ -67,275 +81,139 @@ class ThemeColorEditorActivity : AppCompatActivity() {
             intent?.parcelable(EXTRA_RESULT)
     }
 
-    private lateinit var toolbar: Toolbar
     private lateinit var currentInput: EditorInput
-    private lateinit var previewColorView: View
-    private lateinit var argbField: EditText
-    private lateinit var hueSlider: HueSliderView
-    private lateinit var saturationValuePicker: SaturationValuePickerView
-    private lateinit var alphaSlider: AlphaPreviewSlider
-
-    private var currentColor: Int = Color.BLACK
-    private var currentHue: Float = 0f
-    private var currentSaturation: Float = 1f
-    private var currentValue: Float = 1f
-    private var internalTextUpdate = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         currentInput = intent.parcelable(EXTRA_INPUT) ?: run {
             finish()
             return
         }
-        currentColor = currentInput.initialColor
-        initUi()
-    }
+        val input = currentInput
+        setContent {
+            var color by remember { mutableIntStateOf(input.initialColor) }
+            val hsv = remember { FloatArray(3).also { Color.colorToHSV(input.initialColor, it) } }
+            var hue by remember { mutableFloatStateOf(hsv[0]) }
+            var saturation by remember { mutableFloatStateOf(hsv[1]) }
+            var value by remember { mutableFloatStateOf(hsv[2]) }
+            var text by remember { mutableStateOf(formatArgbHex(input.initialColor)) }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        if (currentInput.allowClear) {
-            menu.add(Menu.NONE, MENU_CLEAR, Menu.NONE, getString(R.string.clear)).apply {
-                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                icon?.setTint(styledColor(android.R.attr.textColorPrimary))
+            fun updateFromHsv() {
+                color = Color.HSVToColor(Color.alpha(color), floatArrayOf(hue, saturation, value))
+                text = formatArgbHex(color)
             }
-        }
-        menu.add(Menu.NONE, MENU_DONE, Menu.NONE, getString(R.string.save)).apply {
-            setIcon(R.drawable.ic_baseline_check_24)
-            setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-            icon?.setTint(styledColor(android.R.attr.textColorPrimary))
-        }
-        return true
-    }
 
-    private fun initUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            backgroundColor = styledColor(android.R.attr.colorBackground)
-        }
-
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-            val navigationBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            view.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                topMargin = statusBars.top
-                bottomMargin = navigationBars.bottom
-            }
-            insets
-        }
-
-        toolbar = Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-            title = getString(currentInput.titleRes)
-        }
-        root.addView(
-            toolbar,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        toolbar.setNavigationOnClickListener { finish() }
-
-        val scrollView = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        }
-
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPaddingDp(16, 16, 16, 24)
-        }
-
-        val sliderGap = dp(12)
-        val pickerHeight = dp(180)
-        val svSize = dp(180)
-        val sideSliderWidth = dp(28)
-        val previewWidth = svSize + sliderGap + sideSliderWidth + sliderGap + sideSliderWidth
-        val previewHeight = dp(96)
-
-        val previewContainer = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(previewWidth, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(16)
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-        }
-        val checkerboard = View(this).apply {
-            background = createCheckerboardDrawable(dp(8))
-        }
-        previewColorView = View(this).apply {
-            backgroundColor = currentColor
-        }
-        previewContainer.addView(
-            checkerboard,
-            FrameLayout.LayoutParams(previewWidth, previewHeight).apply {
-                gravity = Gravity.CENTER
-            }
-        )
-        previewContainer.addView(
-            previewColorView,
-            FrameLayout.LayoutParams(previewWidth, previewHeight).apply {
-                gravity = Gravity.CENTER
-            }
-        )
-        content.addView(previewContainer)
-
-        val pickerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        saturationValuePicker = SaturationValuePickerView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(svSize, pickerHeight)
-            val hsv = FloatArray(3)
-            Color.colorToHSV(currentColor, hsv)
-            currentHue = hsv[0]
-            currentSaturation = hsv[1]
-            currentValue = hsv[2]
-            setHue(currentHue)
-            setSaturation(currentSaturation)
-            setValue(currentValue)
-            onColorChanged = { saturation, value ->
-                currentSaturation = saturation
-                currentValue = value
-                updateColorFromHsv()
-                syncWidgets(syncInputText = true)
-            }
-        }
-        pickerRow.addView(saturationValuePicker)
-
-        hueSlider = HueSliderView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(sideSliderWidth, pickerHeight).apply {
-                marginStart = sliderGap
-            }
-            setHue(currentHue)
-            onHueChanged = { hue ->
-                currentHue = hue
-                saturationValuePicker.setHue(currentHue)
-                updateColorFromHsv()
-                syncWidgets(syncInputText = true)
-            }
-        }
-        pickerRow.addView(hueSlider)
-
-        alphaSlider = AlphaPreviewSlider(this).apply {
-            layoutParams = LinearLayout.LayoutParams(sideSliderWidth, pickerHeight).apply {
-                marginStart = sliderGap
-            }
-            orientation = AlphaPreviewSlider.Orientation.Vertical
-            setAlpha(Color.alpha(currentColor))
-            setColor(currentColor)
-            onAlphaChanged = { alpha ->
-                currentColor = Color.argb(
-                    alpha,
-                    Color.red(currentColor),
-                    Color.green(currentColor),
-                    Color.blue(currentColor)
-                )
-                syncWidgets(syncInputText = true)
-            }
-        }
-        pickerRow.addView(alphaSlider)
-        content.addView(pickerRow)
-
-        val argbRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, 0)
-        }
-        argbRow.addView(
-            TextView(this).apply {
-                text = getString(R.string.theme_color_editor_argb_label)
-                setTextColor(styledColor(android.R.attr.textColorPrimary))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-        )
-        argbField = EditText(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(12)
-            }
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setTextColor(styledColor(android.R.attr.textColorPrimary))
-            setHintTextColor(styledColor(android.R.attr.textColorHint))
-            backgroundTintList = ColorStateList.valueOf(styledColor(android.R.attr.colorControlActivated))
-            setText(formatArgbHex(currentColor))
-            setSelection(text.length)
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    if (internalTextUpdate) return
-                    parseArgbHex(s.toString())?.let { parsed ->
-                        currentColor = parsed
-                        val hsv = FloatArray(3)
-                        Color.colorToHSV(currentColor, hsv)
-                        currentHue = hsv[0]
-                        currentSaturation = hsv[1]
-                        currentValue = hsv[2]
-                        hueSlider.setHue(currentHue)
-                        saturationValuePicker.setHue(currentHue)
-                        saturationValuePicker.setSaturation(currentSaturation)
-                        saturationValuePicker.setValue(currentValue)
-                        syncWidgets(syncInputText = false)
+            SettingsScaffold(
+                title = stringResource(input.titleRes),
+                onBack = { finish() },
+                actions = {
+                    if (input.allowClear) {
+                        TextButton(onClick = { finishWithResult(null) }) { Text(stringResource(R.string.clear)) }
+                    }
+                    IconButton(onClick = { finishWithResult(color) }) {
+                        Icon(painterResource(R.drawable.ic_baseline_check_24), contentDescription = null)
                     }
                 }
-
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            })
-        }
-        argbRow.addView(argbField)
-        content.addView(argbRow)
-
-        scrollView.addView(content)
-        root.addView(scrollView)
-        setContentView(root)
-
-        syncWidgets(syncInputText = true)
-    }
-
-    private fun updateColorFromHsv() {
-        currentColor = Color.HSVToColor(
-            Color.alpha(currentColor),
-            floatArrayOf(currentHue, currentSaturation, currentValue)
-        )
-    }
-
-    private fun syncWidgets(syncInputText: Boolean) {
-        previewColorView.backgroundColor = currentColor
-        alphaSlider.setColor(currentColor)
-        alphaSlider.setAlpha(Color.alpha(currentColor))
-        if (syncInputText) {
-            val text = formatArgbHex(currentColor)
-            if (argbField.text?.toString() != text) {
-                internalTextUpdate = true
-                argbField.setText(text)
-                argbField.setSelection(text.length)
-                internalTextUpdate = false
+            ) { padding ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .padding(padding)
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Box(
+                        Modifier
+                            .width(260.dp)
+                            .height(96.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    ) {
+                        AndroidView(
+                            factory = { ctx -> View(ctx).apply { background = createCheckerboardDrawable((8 * ctx.resources.displayMetrics.density).toInt()) } },
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .background(androidx.compose.ui.graphics.Color(color))
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AndroidView(
+                            factory = { ctx ->
+                                SaturationValuePickerView(ctx).apply {
+                                    onColorChanged = { s, v ->
+                                        saturation = s
+                                        value = v
+                                        updateFromHsv()
+                                    }
+                                }
+                            },
+                            update = {
+                                it.setHue(hue)
+                                it.setSaturation(saturation)
+                                it.setValue(value)
+                            },
+                            modifier = Modifier.size(180.dp)
+                        )
+                        AndroidView(
+                            factory = { ctx ->
+                                HueSliderView(ctx).apply {
+                                    onHueChanged = { h ->
+                                        hue = h
+                                        updateFromHsv()
+                                    }
+                                }
+                            },
+                            update = { it.setHue(hue) },
+                            modifier = Modifier
+                                .width(28.dp)
+                                .height(180.dp)
+                        )
+                        AndroidView(
+                            factory = { ctx ->
+                                AlphaPreviewSlider(ctx).apply {
+                                    orientation = AlphaPreviewSlider.Orientation.Vertical
+                                    onAlphaChanged = { a ->
+                                        color = Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+                                        text = formatArgbHex(color)
+                                    }
+                                }
+                            },
+                            update = {
+                                it.setColor(color)
+                                it.setAlpha(Color.alpha(color))
+                            },
+                            modifier = Modifier
+                                .width(28.dp)
+                                .height(180.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { newText ->
+                            text = newText
+                            parseArgbHex(newText)?.let { parsed ->
+                                color = parsed
+                                val h = FloatArray(3)
+                                Color.colorToHSV(parsed, h)
+                                hue = h[0]
+                                saturation = h[1]
+                                value = h[2]
+                            }
+                        },
+                        label = { Text(stringResource(R.string.theme_color_editor_argb_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        android.R.id.home -> {
-            finish()
-            true
-        }
-        MENU_CLEAR -> {
-            finishWithResult(null)
-            true
-        }
-        MENU_DONE -> {
-            finishWithResult()
-            true
-        }
-        else -> super.onOptionsItemSelected(item)
-    }
-
-    private fun finishWithResult(color: Int? = currentColor) {
+    private fun finishWithResult(color: Int?) {
         setResult(
             RESULT_OK,
             Intent().apply {
@@ -386,7 +264,5 @@ class ThemeColorEditorActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_INPUT = "theme_color_editor_input"
         const val EXTRA_RESULT = "theme_color_editor_result"
-        private const val MENU_CLEAR = 1
-        private const val MENU_DONE = 2
     }
 }

@@ -6,26 +6,33 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.Menu
-import android.view.MenuItem
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.AppCompatEditText
-import androidx.appcompat.widget.SwitchCompat
-import androidx.appcompat.widget.Toolbar
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
-import splitties.dimensions.dp
-import splitties.resources.styledColor
-import splitties.views.backgroundColor
-import splitties.views.dsl.core.matchParent
-import splitties.views.dsl.core.wrapContent
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
 
 class LayoutFileProfileInputActivity : AppCompatActivity() {
     data class ResultPayload(
@@ -55,115 +62,62 @@ class LayoutFileProfileInputActivity : AppCompatActivity() {
         }
     }
 
-    private val toolbar by lazy {
-        Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-        }
-    }
-
-    private val root by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(toolbar, LinearLayout.LayoutParams(matchParent, wrapContent))
-            addView(content, LinearLayout.LayoutParams(matchParent, wrapContent))
-        }
-    }
-
-    private lateinit var profileInput: AppCompatEditText
-    private var copySwitch: SwitchCompat? = null
     private lateinit var action: String
-
-    private val content by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(16)
-            setPadding(pad, pad, pad, pad)
-
-            addView(TextView(this@LayoutFileProfileInputActivity).apply {
-                text = getString(R.string.text_keyboard_layout_file_name)
-                textSize = 13f
-                setTextColor(styledColor(android.R.attr.textColorSecondary))
-            })
-
-            profileInput = AppCompatEditText(this@LayoutFileProfileInputActivity).apply {
-                hint = getString(R.string.text_keyboard_layout_file_name_hint)
-            }
-            addView(
-                profileInput,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            )
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(root)
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-
         action = intent.getStringExtra(EXTRA_ACTION) ?: ACTION_CREATE
-        supportActionBar?.title = if (action == ACTION_RENAME) {
-            getString(R.string.text_keyboard_layout_file_rename)
-        } else {
-            getString(R.string.text_keyboard_layout_file_create)
-        }
-
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
-        }
-        ViewCompat.requestApplyInsets(toolbar)
-
+        val title = getString(
+            if (action == ACTION_RENAME) R.string.text_keyboard_layout_file_rename
+            else R.string.text_keyboard_layout_file_create
+        )
         val initial = intent.getStringExtra(EXTRA_INITIAL_PROFILE).orEmpty()
-        if (initial.isNotBlank()) {
-            profileInput.setText(initial)
-            profileInput.setSelection(initial.length)
-        }
-
-        if (intent.getBooleanExtra(EXTRA_SHOW_COPY_SWITCH, false)) {
-            copySwitch = SwitchCompat(this).apply {
-                text = getString(R.string.text_keyboard_layout_file_copy_current)
-                isChecked = intent.getBooleanExtra(EXTRA_COPY_CURRENT_DEFAULT, true)
+        val showCopy = intent.getBooleanExtra(EXTRA_SHOW_COPY_SWITCH, false)
+        val copyDefault = intent.getBooleanExtra(EXTRA_COPY_CURRENT_DEFAULT, true)
+        setContent {
+            var profile by remember { mutableStateOf(initial) }
+            var copyCurrent by remember { mutableStateOf(copyDefault) }
+            SettingsScaffold(
+                title = title,
+                onBack = { finish() },
+                actions = {
+                    TextButton(onClick = { submitAndFinish(profile, if (showCopy) copyCurrent else true) }) {
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            ) { padding ->
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .padding(padding)
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    OutlinedTextField(
+                        value = profile,
+                        onValueChange = { profile = it },
+                        label = { Text(stringResource(R.string.text_keyboard_layout_file_name)) },
+                        placeholder = { Text(stringResource(R.string.text_keyboard_layout_file_name_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (showCopy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                stringResource(R.string.text_keyboard_layout_file_copy_current),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(checked = copyCurrent, onCheckedChange = { copyCurrent = it })
+                        }
+                    }
+                }
             }
-            content.addView(
-                copySwitch,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            )
         }
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(Menu.NONE, MENU_SAVE_ID, Menu.NONE, getString(R.string.save))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            android.R.id.home -> {
-                finish()
-                true
-            }
-            MENU_SAVE_ID -> {
-                submitAndFinish()
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
-    }
-
-    private fun submitAndFinish() {
-        val raw = profileInput.text?.toString().orEmpty()
+    private fun submitAndFinish(raw: String, copyCurrent: Boolean) {
         val normalized = UserConfigFiles.normalizeTextKeyboardLayoutProfile(raw)
         if (normalized == null) {
             Toast.makeText(this, getString(R.string.text_keyboard_layout_file_name_invalid), Toast.LENGTH_SHORT).show()
@@ -172,12 +126,12 @@ class LayoutFileProfileInputActivity : AppCompatActivity() {
         val data = Intent().apply {
             putExtra(EXTRA_ACTION, action)
             putExtra(EXTRA_RESULT_PROFILE, normalized)
-            putExtra(EXTRA_RESULT_COPY_CURRENT, copySwitch?.isChecked ?: true)
+            putExtra(EXTRA_RESULT_COPY_CURRENT, copyCurrent)
         }
         pendingResultPayload = ResultPayload(
             action = action,
             profile = normalized,
-            copyCurrent = copySwitch?.isChecked ?: true
+            copyCurrent = copyCurrent
         )
         setResult(RESULT_OK, data)
         finish()

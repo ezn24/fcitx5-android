@@ -1,31 +1,39 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2026 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.Menu
-import android.view.MenuItem
-import android.widget.ArrayAdapter
-import android.widget.LinearLayout
-import android.widget.Spinner
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.AppCompatEditText
-import androidx.appcompat.widget.Toolbar
-import androidx.core.view.ViewCompat
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
 import org.fcitx.fcitx5.android.R
-import splitties.dimensions.dp
-import splitties.resources.styledColor
-import splitties.views.backgroundColor
-import splitties.views.dsl.core.matchParent
-import splitties.views.dsl.core.wrapContent
+import org.fcitx.fcitx5.android.ui.compose.SettingsScaffold
 
 class LayoutNameInputActivity : AppCompatActivity() {
     companion object {
@@ -37,124 +45,102 @@ class LayoutNameInputActivity : AppCompatActivity() {
         const val EXTRA_COPY_SOURCE_DEFAULT = "copy_source_default"
         const val EXTRA_RESULT_LAYOUT_NAME = "result_layout_name"
         const val EXTRA_RESULT_COPY_SOURCE = "result_copy_source"
-
-        private const val MENU_SAVE_ID = 9101
-    }
-
-    private val toolbar by lazy {
-        Toolbar(this).apply {
-            backgroundColor = styledColor(android.R.attr.colorPrimary)
-            elevation = dp(4f)
-        }
-    }
-
-    private lateinit var input: AppCompatEditText
-    private var copySourceSpinner: Spinner? = null
-    private var copySources: List<String> = emptyList()
-
-    private val content by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(16)
-            setPadding(pad, pad, pad, pad)
-
-            addView(TextView(this@LayoutNameInputActivity).apply {
-                text = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifBlank {
-                    getString(R.string.text_keyboard_layout_layout_name)
-                }
-                textSize = 13f
-                setTextColor(styledColor(android.R.attr.textColorSecondary))
-            })
-
-            input = AppCompatEditText(this@LayoutNameInputActivity).apply {
-                hint = intent.getStringExtra(EXTRA_HINT).orEmpty().ifBlank {
-                    getString(R.string.text_keyboard_layout_layout_name_hint)
-                }
-                setText(intent.getStringExtra(EXTRA_INITIAL_VALUE).orEmpty())
-                setSelection(text?.length ?: 0)
-            }
-            addView(input, LinearLayout.LayoutParams(matchParent, wrapContent))
-
-            copySources = intent.getStringArrayListExtra(EXTRA_COPY_SOURCE_OPTIONS)?.toList().orEmpty()
-            if (copySources.isNotEmpty()) {
-                addView(TextView(this@LayoutNameInputActivity).apply {
-                    text = getString(R.string.text_keyboard_layout_copy_from)
-                    textSize = 13f
-                    setTextColor(styledColor(android.R.attr.textColorSecondary))
-                    setPadding(0, dp(12), 0, 0)
-                })
-                val adapter = ArrayAdapter(
-                    this@LayoutNameInputActivity,
-                    android.R.layout.simple_spinner_item,
-                    copySources
-                )
-                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-                copySourceSpinner = Spinner(this@LayoutNameInputActivity).apply {
-                    this.adapter = adapter
-                    val defaultValue = intent.getStringExtra(EXTRA_COPY_SOURCE_DEFAULT).orEmpty()
-                    val defaultIndex = copySources.indexOf(defaultValue).takeIf { it >= 0 } ?: 0
-                    setSelection(defaultIndex)
-                }
-                addView(copySourceSpinner, LinearLayout.LayoutParams(matchParent, wrapContent))
-            }
-        }
-    }
-
-    private val root by lazy {
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(toolbar, LinearLayout.LayoutParams(matchParent, wrapContent))
-            addView(content, LinearLayout.LayoutParams(matchParent, wrapContent))
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        setContentView(root)
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank {
+        val copySources = intent.getStringArrayListExtra(EXTRA_COPY_SOURCE_OPTIONS)?.toList().orEmpty()
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank {
             getString(R.string.text_keyboard_layout_add_layout)
         }
-
-        val toolbarBaseTopPadding = toolbar.paddingTop
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
-            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            view.updatePadding(top = toolbarBaseTopPadding + statusTop)
-            insets
+        val label = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifBlank {
+            getString(R.string.text_keyboard_layout_layout_name)
         }
-        ViewCompat.requestApplyInsets(toolbar)
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(Menu.NONE, MENU_SAVE_ID, Menu.NONE, getString(R.string.save))
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            android.R.id.home -> {
-                finish()
-                true
+        val hint = intent.getStringExtra(EXTRA_HINT).orEmpty().ifBlank {
+            getString(R.string.text_keyboard_layout_layout_name_hint)
+        }
+        val initial = intent.getStringExtra(EXTRA_INITIAL_VALUE).orEmpty()
+        val defaultSource = intent.getStringExtra(EXTRA_COPY_SOURCE_DEFAULT).orEmpty()
+        setContent {
+            var name by remember { mutableStateOf(initial) }
+            var source by remember {
+                mutableStateOf(copySources.firstOrNull { it == defaultSource } ?: copySources.firstOrNull())
             }
-            MENU_SAVE_ID -> {
-                val name = input.text?.toString().orEmpty().trim()
-                if (name.isEmpty()) {
-                    Toast.makeText(this, getString(R.string.text_keyboard_layout_name_empty), Toast.LENGTH_SHORT).show()
-                    return true
+            var expanded by remember { mutableStateOf(false) }
+            SettingsScaffold(
+                title = title,
+                onBack = { finish() },
+                actions = {
+                    TextButton(onClick = {
+                        val trimmed = name.trim()
+                        if (trimmed.isEmpty()) {
+                            Toast.makeText(
+                                this@LayoutNameInputActivity,
+                                getString(R.string.text_keyboard_layout_name_empty),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@TextButton
+                        }
+                        setResult(RESULT_OK, Intent().apply {
+                            putExtra(EXTRA_RESULT_LAYOUT_NAME, trimmed)
+                            source?.let { putExtra(EXTRA_RESULT_COPY_SOURCE, it) }
+                        })
+                        finish()
+                    }) { Text(stringResource(R.string.save)) }
                 }
-                setResult(RESULT_OK, Intent().apply {
-                    putExtra(EXTRA_RESULT_LAYOUT_NAME, name)
-                    copySourceSpinner?.selectedItem?.toString()?.let {
-                        putExtra(EXTRA_RESULT_COPY_SOURCE, it)
+            ) { padding ->
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .padding(padding)
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(label) },
+                        placeholder = { Text(hint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (copySources.isNotEmpty()) {
+                        Box {
+                            OutlinedTextField(
+                                value = source.orEmpty(),
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text(stringResource(R.string.text_keyboard_layout_copy_from)) },
+                                trailingIcon = {
+                                    Icon(
+                                        painterResource(R.drawable.ic_baseline_arrow_drop_down_24),
+                                        contentDescription = null
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            // transparent overlay: the read-only field itself does not forward clicks
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .clickable { expanded = true }
+                            )
+                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                copySources.forEach {
+                                    DropdownMenuItem(
+                                        text = { Text(it) },
+                                        onClick = {
+                                            source = it
+                                            expanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
-                })
-                finish()
-                true
+                }
             }
-            else -> super.onOptionsItemSelected(item)
         }
     }
 }
